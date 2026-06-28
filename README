@@ -1,14 +1,226 @@
-To view the documentation cd to the directory containing the distribution
-files and type
+# CKMS
 
-man man/vlmcsd.8
-	to see documentation for vlmcsd
+CKMS (Custom KMS) 是一个与 Microsoft KMS (Key Management Service) 协议完全兼容的激活服务器，并附带远程管理、防 CC、ACL、GeoIP 过滤、Web 管理面板等扩展能力。它是 vlmcsd 项目的衍生版本，由 xuanlove 维护与重构。
 
-man man/vlmcs.1
-	to see documentation for vlmcs
+项目使用 MIT 协议发布。
 
-man man/vlmcsd.7
-	to see general documentation for kms
+## 项目组成
 
-If you don't have man, you may also use the .txt, .html and .pdf files
-in the man directory
+CKMS 由三大模块组成：核心 KMS 协议实现、C/CKMS 扩展层、PHP Web 管理后台。
+
+### 核心二进制
+
+| 程序 | 说明 |
+| --- | --- |
+| `ckmsd` | KMS 服务端守护进程，监听 TCP 1688，提供 Microsoft 产品激活服务 |
+| `ckms` | KMS 客户端，用于测试、调试、激活 KMS 服务器 |
+| `ckmsdmulti` | 多调用二进制，整合 `ckms` 与 `ckmsd` |
+| `libkms` | 静态库 (`libkms.a`)，可被第三方程序调用 |
+
+`ckmsd` 兼容 Microsoft KMS 协议 v4、v5、v6，并支持 MS RPC、简单 Socket 两种传输层。可作为 `inetd`/`xinetd` 子进程运行，也可由 `systemd`、`launchd` 接管。`ckms` 既可作为手动测试工具，也可用于"充值" KMS 服务器（向服务器发送 25 个 Windows 客户端或 5 个其他客户端的最小计数请求以触发响应）。
+
+### CKMS 扩展
+
+C 端扩展位于 `src/ckms_*.c`，由 `config.ini` 统一配置：
+
+- **配置加载** (`ckms_config`)：INI 格式配置文件，运行时可通过 `SIGHUP` 热加载。
+- **访问控制** (`ckms_acl`)：基于 IP 的白名单/黑名单/计数限流。开启 Anti-CC 后，单 IP 在时间窗口内超出 `MaxRequests` 次请求即被拒绝。
+- **日志** (`ckms_log`)：按天写入 `Log/` 目录，支持保留天数自动清理。
+- **远程管理** (`ckms_remote`)：周期性向远端管理端上报心跳，获取最新白名单/黑名单/参数。支持 HMAC-SHA256 签名认证、`x-api-key` 鉴权、`x-nonce`/`x-timestamp` 防重放。
+- **服务安装** (`ckms_service`)：Windows 下将 `ckmsd` 注册为系统服务，安装到 `C:\ckmsd`。
+- **公网 IP 发现** (`RemoteIPEnable`)：可选通过 `ip.xuanlove.host` / `ip.3322.net` 上报真实公网 IP。
+- **GeoIP 过滤** (`GeoFilterEnable`)：可选按 ISO 国家码限制允许激活的国家列表。
+
+默认 `config.ini`：
+
+```ini
+MaxRequests=20          ; Anti-CC：单 IP 在时间窗口内最大请求数
+WindowMinutes=1         ; Anti-CC：时间窗口（分钟）
+RemoteEnable=false      ; 是否启用远程管理
+RemoteUrl=http://localhost/ckms/web/api/
+RemoteApiKey=your-api-key-here
+RemoteIPEnable=false    ; 是否使用公网 IP 探针
+GeoFilterEnable=false   ; 是否启用 GeoIP 过滤
+GeoAllowCountries=      ; 允许的国家码列表，逗号分隔
+LogEnabled=true
+LogRetentionDays=30
+LogDir=Log
+```
+
+### Web 管理后台 (PHP)
+
+位于 `web/`，可独立部署到任何支持 PHP 的 Web 服务器：
+
+- `web/index.php` — 管理员面板：白名单/黑名单/参数管理。
+- `web/status.php` — 公开的状态查询页面。
+- `web/api/heartbeat.php` — 接收 `ckmsd` 心跳，更新最后在线时间。
+- `web/api/config.php` — `ckmsd` 拉取最新白名单/黑名单/参数（带 HMAC 签名校验）。
+- `web/api/apply.php` — 用户自助申请加入白名单（IP + 备注 + 邮箱）。
+- `web/api/geo.php` — GeoIP 解析接口。
+- `web/api/status.php` — 状态查询接口。
+- `web/api/_lock.php` — 基于 `flock` 的原子 JSON 读写工具。
+- `web/data/` — 持久化数据（`whitelist.txt`、`blacklist.txt`、`applications.json`、`admin.json`、`servers.json`）。
+
+API 之间通过 `x-api-key`、`x-nonce`、`x-timestamp`、`x-signature` 四元组鉴权，签名算法为 `HMAC-SHA256(path|nonce|timestamp, api_key)`，可有效防止重放和未授权访问。
+
+## 支持平台
+
+源码遵循 POSIX 接口，可编译运行于任何提供 BSD socket + `fork`/`pthread` 的系统。预编译产物位于 `ckms_dist/` 与 `dist/`：
+
+| 系统 | 架构 | 二进制 |
+| --- | --- | --- |
+| Linux | amd64 / i386 / arm64 | `ckmsd`, `ckms`（静态链接） |
+| Windows | x86 / x64 | `ckmsd.exe`, `ckms.exe` |
+
+Windows 版本可能附带 `libcrypto-3-x64.dll`、`libssl-3-x64.dll`、`libwinpthread-1.dll`，需与可执行文件放在同一目录。
+
+## 编译
+
+### 本机编译
+
+```bash
+cd src
+make                  # GNU make，POSIX 系统
+# 或
+gmake                 # BSD 系统
+```
+
+输出位于 `bin/`：`vlmcsd`、`vlmcs`、`vlmcsdmulti`，以及 `lib/libkms.a`。
+
+### 交叉编译
+
+仓库自带 `build-all.sh` 脚本，可一次性生成 Linux amd64 / i386 / arm64 产物：
+
+```bash
+./build-all.sh
+```
+
+### Docker 多架构构建
+
+`Dockerfile.build` 通过 multi-stage 同时构建 amd64 / i386 / arm64 的静态链接版本，并提供 `export-amd64`、`export-i386`、`export-arm64` 三个导出阶段：
+
+```bash
+docker build -f Dockerfile.build --target export-amd64 -o ckms-amd64 .
+```
+
+### 编译时选项
+
+```bash
+make help             # 查看可用的编译选项
+make V=1              # 查看完整编译命令
+```
+
+常用选项（在 `src/config.h` 中或通过 `make KEY=VALUE` 设置）：
+
+- `CRYPTO=internal`（默认）/ `openssl` / `openssl_with_aes` / `openssl_with_aes_soft` / `windows` / `polarssl`
+- `USE_MSRPC=1` Windows 下启用 MS RPC 传输
+- `USE_THREADS=1` 启用 pthreads
+- `MAX_THREADS=16` 最大并发连接数
+- `PROGRAM_NAME=bin/vlmcsd` / `CLIENT_NAME=bin/vlmcs` 重命名输出二进制
+
+详细的 OpenSSL 相关说明见 [README.openssl](README.openssl)。
+
+## 快速使用
+
+### 启动 KMS 服务器
+
+```bash
+./ckmsd                            # 默认监听 0.0.0.0/[::]:1688
+./ckmsd -i /path/to/config.ini     # 加载 INI 配置
+./ckmsd -L 192.168.1.10:1688       # 指定监听地址
+./ckmsd -o1                        # 仅监听私网地址
+```
+
+### 测试连接
+
+```bash
+./ckms                              # 测试 127.0.0.1:1688
+./ckms 192.168.1.10:1688            # 测试远端
+./ckms .example.com                 # 通过 DNS SRV 自动发现
+./ckms -v                           # 输出详细信息
+./ckms -l Windows                   # 查看可用应用清单
+```
+
+### Windows 客户端接入
+
+```cmd
+slmgr /skms <ckmsd-ip>:1688
+slmgr /ipk <GVLK>
+slmgr /ato
+```
+
+### Office 客户端接入
+
+```cmd
+cscript ospp.vbs /sethst:<ckmsd-ip>
+cscript ospp.vbs /setprt:1688
+cscript ospp.vbs /inpkey:<GVLK>
+cscript ospp.vbs /act
+```
+
+GVLK 列表见 `man/vlmcsd.7`。
+
+### 部署 Web 管理后台
+
+```bash
+cp -r web /var/www/html/ckms
+chown -R www-data:www-data /var/www/html/ckms/data
+# 浏览器访问 http://your-host/ckms/web/
+```
+
+### 多调用二进制
+
+```bash
+ln -s ckmsdmulti ckmsd
+ln -s ckmsdmulti ckms
+./ckmsdmulti vlmcsd -L 0.0.0.0:1688
+./ckmsdmulti vlmcs  127.0.0.1
+```
+
+## 文档
+
+`man/` 目录提供完整的 man page：
+
+| 文件 | 内容 |
+| --- | --- |
+| `man/vlmcsd.7` | KMS 概念与 CKMS 快速上手 |
+| `man/vlmcsd.8` | `ckmsd` 全部命令行选项 |
+| `man/vlmcs.1` | `ckms` 客户端使用 |
+| `man/vlmcsdmulti.1` | 多调用二进制说明 |
+| `man/vlmcsd.ini.5` | INI 配置文件语法 |
+| `man/vlmcsd-floppy.7` | `floppy144.vfd` 启动盘使用 |
+
+HTML / PDF / TXT 格式可在打包后的 `man/` 目录找到。常见构建/平台问题参考 [README.compile-and-pre-built-binaries](README.compile-and-pre-built-binaries)。
+
+## 目录结构
+
+```
+.
+├── src/                  # 核心源码
+│   ├── ckms_*.c          # CKMS 扩展（config/acl/log/remote/service）
+│   ├── vlmcsd.c          # KMS 服务端主程序
+│   ├── vlmcs.c           # KMS 客户端主程序
+│   ├── vlmcsdmulti.c     # 多调用入口
+│   ├── kms.c, crypto.c   # KMS 协议与加密
+│   ├── rpc.c, msrpc-*.c  # MS RPC 支持
+│   └── ...
+├── man/                  # man page 源文件
+├── web/                  # PHP 管理后台
+│   ├── index.php         # 管理面板
+│   ├── status.php        # 状态页
+│   └── api/              # REST API
+├── ckms_dist/            # 预编译多平台二进制
+├── dist/                 # 打包输出
+├── config.ini            # CKMS 默认配置
+├── GNUmakefile           # 主构建脚本
+├── Makefile              # BSD make 包装
+├── Dockerfile.build      # Docker 多架构构建
+├── build-all.sh          # Linux 三架构交叉编译脚本
+└── README*               # 文档
+```
+
+## 协议与致谢
+
+- 主项目使用 MIT 协议，详见 [LICENSE](LICENSE)。
+- 核心 KMS 实现源自 [vlmcsd](https://github.com/Wind4/vlmcsd)（Hotbird64）。
+- Debian / Docker 子模块分别托管在 `Wind4/vlmcsd-debian`、`Wind4/vlmcsd-docker`。
