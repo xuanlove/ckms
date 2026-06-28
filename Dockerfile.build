@@ -1,0 +1,34 @@
+FROM ubuntu:22.04 AS built
+ENV DEBIAN_FRONTEND=noninteractive
+
+# Stage 1: amd64 static with TLS
+FROM built AS amd64
+RUN apt-get update && apt-get install -y gcc make libssl-dev
+COPY src /build/src
+WORKDIR /build/src
+RUN mkdir -p ../build ../bin ../lib && THREADS=1 LDFLAGS="-static -Wl,--whole-archive -lpthread -Wl,--no-whole-archive" make -j4 CC=gcc 2>&1 | tail -5
+RUN mkdir -p /tmp/out && cp ../bin/vlmcsd /tmp/out/ckmsd && cp ../bin/vlmcs /tmp/out/ckms && echo "amd64 OK"
+
+# Stage 2: i386 static (no TLS - cross-arch libssl conflicts)
+FROM built AS i386
+RUN dpkg --add-architecture i386 && apt-get update && apt-get install -y gcc gcc-multilib make
+COPY src /build/src
+WORKDIR /build/src
+RUN mkdir -p ../build ../bin ../lib && CFLAGS=-m32 LDFLAGS="-static -m32" make -j4 CC=gcc 2>&1 | tail -1
+RUN mkdir -p /tmp/out && cp ../bin/vlmcsd /tmp/out/ckmsd && cp ../bin/vlmcs /tmp/out/ckms
+
+# Stage 3: arm64 static (no TLS - cross-arch libssl conflicts)
+FROM built AS arm64
+RUN apt-get update && apt-get install -y gcc-aarch64-linux-gnu make
+COPY src /build/src
+WORKDIR /build/src
+RUN mkdir -p ../build ../bin ../lib && LDFLAGS=-static make -j4 CC=aarch64-linux-gnu-gcc 2>&1 | tail -20
+RUN mkdir -p /tmp/out && cp ../bin/vlmcsd /tmp/out/ckmsd && cp ../bin/vlmcs /tmp/out/ckms && echo "arm64 OK"
+
+# Final: export stages
+FROM scratch AS export-amd64
+COPY --from=amd64 /tmp/out/ /
+FROM scratch AS export-i386
+COPY --from=i386 /tmp/out/ /
+FROM scratch AS export-arm64
+COPY --from=arm64 /tmp/out/ /
