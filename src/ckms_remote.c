@@ -7,7 +7,8 @@
 #endif
 #include CONFIG
 
-#define CKMS_HAVE_SSL 1
+/* CKMS_HAVE_SSL is controlled by the build system (make HAVE_SSL=1).
+ * When undefined, remote management uses plain HTTP only. */
 
 #include <stdio.h>
 #include <stdlib.h>
