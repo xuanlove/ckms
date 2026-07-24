@@ -22,9 +22,11 @@ atomic_json_update($data_file, array('servers' => array()), function(&$data) use
         if (!isset($srv['api_key'])) continue;
         if ($srv['api_key'] === $api_key) {
             $srv['last_heartbeat'] = time();
-            $srv['version'] = isset($input['version']) ? $input['version'] : '';
-            $srv['hostname'] = isset($input['listen_addr']) ? $input['listen_addr'] : '';
-            $srv['blocked_ips'] = isset($input['blocked_ips']) && is_array($input['blocked_ips']) ? $input['blocked_ips'] : array();
+            // Only update fields that are actually present in the heartbeat
+            if (isset($input['version'])) $srv['version'] = $input['version'];
+            if (isset($input['listen_addr'])) $srv['hostname'] = $input['listen_addr'];
+            if (isset($input['blocked_ips']) && is_array($input['blocked_ips'])) $srv['blocked_ips'] = $input['blocked_ips'];
+            if (!isset($srv['blocked_ips'])) $srv['blocked_ips'] = array();
             $found = true;
             break;
         }

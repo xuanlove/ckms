@@ -13,46 +13,72 @@ if (!file_exists(DATA_DIR)) @mkdir(DATA_DIR, 0755, true);
 $timezones = array('Asia/Shanghai'=>'中国(UTC+8)','Asia/Tokyo'=>'日本(UTC+9)','Asia/Seoul'=>'韩国(UTC+9)','Asia/Singapore'=>'新加坡(UTC+8)','Asia/Hong_Kong'=>'香港(UTC+8)','Asia/Taipei'=>'台北(UTC+8)','Asia/Bangkok'=>'曼谷(UTC+7)','Asia/Kolkata'=>'印度(UTC+5:30)','Asia/Dubai'=>'迪拜(UTC+4)','Europe/London'=>'伦敦(UTC+0)','Europe/Berlin'=>'柏林(UTC+1)','Europe/Moscow'=>'莫斯科(UTC+3)','America/New_York'=>'纽约(UTC-5)','America/Chicago'=>'芝加哥(UTC-6)','America/Los_Angeles'=>'洛杉矶(UTC-8)','America/Sao_Paulo'=>'圣保罗(UTC-3)','Pacific/Auckland'=>'奥克兰(UTC+12)','UTC'=>'UTC');
 
 function load_json($file, $default = array()) {
-    if (!file_exists($file)) return $default;
-    $fp = fopen($file, 'r');
-    if (!$fp) return $default;
-    if (!flock($fp, LOCK_SH)) { fclose($fp); return $default; }
-    $raw = stream_get_contents($fp);
-    flock($fp, LOCK_UN); fclose($fp);
-    if ($raw === false || $raw === '') return $default;
-    $d = json_decode($raw, true);
-    return is_array($d) ? $d : $default;
+    $lock_file = $file . '.lock';
+    $lfp = fopen($lock_file, 'c+');
+    if (!$lfp) {
+        if (!file_exists($file)) return $default;
+        $raw = file_get_contents($file);
+        if ($raw === false || $raw === '') return $default;
+        $d = json_decode($raw, true);
+        return is_array($d) ? $d : $default;
+    }
+    if (!flock($lfp, LOCK_SH)) { fclose($lfp); return $default; }
+    $data = _json_read_with_backup_local($file, $default);
+    flock($lfp, LOCK_UN); fclose($lfp);
+    return $data;
 }
 function save_json($file, $data) {
     $dir = dirname($file);
     if (!file_exists($dir)) @mkdir($dir, 0755, true);
-    $fp = fopen($file, 'c+');
-    if (!$fp) return;
-    if (!flock($fp, LOCK_EX)) { fclose($fp); return; }
-    ftruncate($fp, 0); rewind($fp);
-    fwrite($fp, json_encode($data, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE));
-    fflush($fp); flock($fp, LOCK_UN); fclose($fp);
+    $lock_file = $file . '.lock';
+    $lfp = fopen($lock_file, 'c+');
+    if (!$lfp) return;
+    if (!flock($lfp, LOCK_EX)) { fclose($lfp); return; }
+    $json = json_encode($data, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE);
+    if ($json !== false) {
+        $tmp = $file . '.tmp.' . getmypid() . '.' . mt_rand();
+        if (file_put_contents($tmp, $json) !== false) {
+            if (file_exists($file)) @copy($file, $file . '.bak');
+            @rename($tmp, $file);
+        } else { @unlink($tmp); }
+    }
+    flock($lfp, LOCK_UN); fclose($lfp);
 }
 function atomic_json_update($file, $default, $callback) {
     $dir = dirname($file);
     if (!file_exists($dir)) @mkdir($dir, 0755, true);
-    $fp = fopen($file, 'c+');
-    if (!$fp) return false;
-    if (!flock($fp, LOCK_EX)) { fclose($fp); return false; }
-    $raw = stream_get_contents($fp);
-    $data = $default;
-    if ($raw !== false && $raw !== '') {
-        $decoded = json_decode($raw, true);
-        if (is_array($decoded)) $data = $decoded;
-    }
+    $lock_file = $file . '.lock';
+    $lfp = fopen($lock_file, 'c+');
+    if (!$lfp) return false;
+    if (!flock($lfp, LOCK_EX)) { fclose($lfp); return false; }
+    $data = _json_read_with_backup_local($file, $default);
     $shouldSave = $callback($data);
     if ($shouldSave) {
-        ftruncate($fp, 0); rewind($fp);
-        fwrite($fp, json_encode($data, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE));
-        fflush($fp);
+        $json = json_encode($data, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE);
+        if ($json !== false) {
+            $tmp = $file . '.tmp.' . getmypid() . '.' . mt_rand();
+            if (file_put_contents($tmp, $json) !== false) {
+                if (file_exists($file)) @copy($file, $file . '.bak');
+                @rename($tmp, $file);
+            } else { @unlink($tmp); }
+        }
     }
-    flock($fp, LOCK_UN); fclose($fp);
+    flock($lfp, LOCK_UN); fclose($lfp);
     return $shouldSave;
+}
+function _json_read_with_backup_local($file, $default) {
+    $raw = file_exists($file) ? file_get_contents($file) : false;
+    $decoded = ($raw !== false && $raw !== '') ? json_decode($raw, true) : null;
+    if (!is_array($decoded)) {
+        $bak = $file . '.bak';
+        if (file_exists($bak)) {
+            $raw_bak = file_get_contents($bak);
+            $decoded_bak = ($raw_bak !== false && $raw_bak !== '') ? json_decode($raw_bak, true) : null;
+            if (is_array($decoded_bak)) return $decoded_bak;
+        }
+        return $default;
+    }
+    return $decoded;
 }
 function load_text($file) { return file_exists($file) ? file_get_contents($file) : ''; }
 function save_text($file, $data) { file_put_contents($file, $data, LOCK_EX); }
