@@ -1,278 +1,236 @@
+<div align="center">
+
 # CKMS
 
-CKMS (Custom KMS) 是一个与 Microsoft KMS (Key Management Service) 协议完全兼容的激活服务器，并在 vlmcsd 核心之上扩展了远程管理、Anti-CC 防护、ACL 访问控制、GeoIP 过滤、PHP Web 管理后台等能力。由 xuanlove 维护与重构。
+**Custom KMS — 企业级 Microsoft KMS 激活服务器**
 
-项目使用 MIT 协议发布，详见 [LICENSE](LICENSE)。
+兼容 Microsoft KMS 协议 v4 / v5 / v6 · 内置 Anti-CC 防护 · GeoIP 过滤 · 远程集中管理 · Web 控制台
 
----
+[![License](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+[![Platform](https://img.shields.io/badge/platform-Linux%20%7C%20Windows-green.svg)](#支持平台)
+[![Release](https://img.shields.io/badge/release-v1.1.0-orange.svg)](https://github.com/xuanlove/ckms/releases)
 
-## 目录
-
-- [功能特性](#功能特性)
-- [支持平台](#支持平台)
-- [编译教程](#编译教程)
-- [配置文件](#配置文件)
-- [使用方式](#使用方式)
-- [Web 管理后台](#web-管理后台)
-- [远程管理与心跳](#远程管理与心跳)
-- [注意事项](#注意事项)
-- [文档](#文档)
-- [目录结构](#目录结构)
-- [协议与致谢](#协议与致谢)
+</div>
 
 ---
 
-## 功能特性
+## 概述
 
-### 核心能力（继承自 vlmcsd）
+CKMS (Custom KMS) 是一个与 Microsoft KMS (Key Management Service) 协议完全兼容的激活服务器。它在 [vlmcsd](https://github.com/Wind4/vlmcsd) 核心之上扩展了 **Anti-CC 防护**、**ACL 访问控制**、**GeoIP 地区过滤**、**远程集中管理** 与 **PHP Web 管理后台**，适用于单机部署与多服务器集群运维场景。
 
-- 完全兼容 Microsoft KMS 协议 v4 / v5 / v6
-- 支持 MS RPC 与简单 Socket 两种传输层
-- 监听 TCP 1688，提供 Windows / Office / Visio / Project 全系产品激活
-- 可作为 `inetd`/`xinetd` 子进程，或由 `systemd` / `launchd` 接管
-- 客户端 `ckms` 可手动测试，也可用于"充值"服务器计数（25 个 Windows 客户端或 5 个其他客户端的最小计数）
+由 xuanlove 维护与重构，使用 MIT 协议发布。
 
-### CKMS 扩展（`src/ckms_*.c`）
+---
 
-| 模块 | 功能 |
-| --- | --- |
-| `ckms_config` | INI 配置加载，支持 `SIGHUP` 热重载 |
-| `ckms_acl` | 基于 IP 的白名单 / 黑名单 / 计数限流（Anti-CC） |
-| `ckms_log` | 按天写入日志，支持保留天数自动清理 |
-| `ckms_remote` | 周期心跳上报 + 远端配置同步，HMAC-SHA256 签名认证 |
-| `ckms_service` | Windows 下注册为系统服务 |
-| GeoIP 过滤 | 按 ISO 国家码限制允许激活的地区 |
-| 公网 IP 发现 | 通过探针服务获取真实公网 IP 上报 |
+## 核心特性
 
-### Web 管理后台（PHP）
+> 兼容全系 Windows / Office / Visio / Project 产品激活，开箱即用。
 
-- 服务器列表：在线状态、版本、地区、封禁 IP 数
-- 白名单 / 黑名单在线编辑
-- Anti-CC / GeoIP / 日志参数集中配置
-- 用户自助申请白名单
-- 公开状态页（可配置可见内容）
+| 能力 | 说明 |
+|:---|:---|
+| **协议兼容** | KMS v4 / v5 / v6，支持 MS RPC 与简单 Socket 双传输层 |
+| **Anti-CC 防护** | 滑动窗口计数限流，单 IP 超限自动拒绝，防止激活接口被滥用 |
+| **ACL 访问控制** | IP 白名单 / 黑名单，支持单 IP、IP 段、CIDR 子网 |
+| **GeoIP 过滤** | 按 ISO 国家码限制允许激活的地区，精准管控来源 |
+| **远程管理** | 周期心跳上报 + 远端配置同步，HMAC-SHA256 签名认证，防重放防篡改 |
+| **Web 控制台** | PHP 管理后台，服务器列表 / 黑白名单 / 参数配置 / 申请审批一站式管理 |
+| **日志系统** | 按天滚动写入，自动清理过期日志，可配置保留天数 |
+| **热重载** | 运行中发送 `SIGHUP` 即可重载配置，无需重启服务 |
 
 ---
 
 ## 支持平台
 
-源码遵循 POSIX 接口，可编译运行于任何提供 BSD socket + `fork`/`pthread` 的系统。预编译产物位于 [Releases](https://github.com/xuanlove/ckms/releases)：
+预编译二进制开箱即用，下载地址：[GitHub Releases](https://github.com/xuanlove/ckms/releases)
 
-| 系统 | 架构 | 二进制 |
-| --- | --- | --- |
-| Linux | x86_64 (amd64) | `ckmsd`, `ckms` |
-| Linux | i386 | `ckmsd`, `ckms` |
-| Linux | ARM64 (aarch64) | `ckmsd`, `ckms` |
-| Windows | x64 | `ckmsd.exe`, `ckms.exe` |
-| Windows | x86 | `ckmsd.exe`, `ckms.exe` |
+| 系统 | 架构 | 传输层 | 链接方式 |
+|:---|:---|:---|:---|
+| **Linux** | x86_64 (amd64) | Socket / MS RPC | 动态链接 (glibc) |
+| **Linux** | i386 | Socket | 动态链接 (glibc) |
+| **Linux** | ARM64 (aarch64) | Socket | 动态链接 (glibc) |
+| **Windows** | x64 | Socket / MS RPC | 原生 PE |
+| **Windows** | x86 | Socket | 原生 PE |
 
-Linux 版本为动态链接（glibc），Windows 版本为原生 PE。默认使用内置加密（`CRYPTO=internal`），不依赖 OpenSSL。
-
----
-
-## 编译教程
-
-### 1. 环境依赖
-
-- **编译器**：gcc / clang / MinGW-w64
-- **构建工具**：GNU make
-- **可选**：OpenSSL 开发库（启用 HTTPS 远程管理时需要）
-
-Debian / Ubuntu 安装示例：
-
-```bash
-apt-get install build-essential make
-# 可选：OpenSSL（仅启用 HAVE_SSL 时需要）
-apt-get install libssl-dev
-# 交叉编译（可选）
-apt-get install gcc-multilib g++-multilib            # i386
-apt-get install gcc-aarch64-linux-gnu                 # arm64
-apt-get install gcc-mingw-w64-x86-64 gcc-mingw-w64-i686  # Windows
-```
-
-### 2. 本机编译
-
-```bash
-cd src
-make
-```
-
-输出位于 `src/bin/`：`vlmcsd`（服务端）、`vlmcs`（客户端）。也可在仓库根目录直接 `make`，输出到 `bin/`。
-
-如需多调用二进制：
-
-```bash
-make allmulti
-```
-
-### 3. 编译全平台二进制
-
-仓库自带 `build-release.sh`，可一次性生成 Linux amd64 / i386 / arm64 与 Windows x64 / x86 共 5 个平台的二进制：
-
-```bash
-./build-release.sh
-```
-
-产物输出到 `release/`，每个二进制已 strip 调试符号。
-
-> 该脚本依赖交叉编译工具链（见上文环境依赖）。Linux i386 需 `gcc-multilib` + `libc6-dev-i386`。
-
-### 4. Docker 多架构构建
-
-`Dockerfile.build` 通过 multi-stage 同时构建多架构静态链接版本：
-
-```bash
-docker build -f Dockerfile.build --target export-amd64 -o ckms-amd64 .
-```
-
-### 5. 编译选项
-
-通过 `make KEY=VALUE` 传入（定义于 `src/config.h` / `GNUmakefile`）：
-
-| 选项 | 默认值 | 说明 |
-| --- | --- | --- |
-| `CRYPTO` | `internal` | 加密后端：`internal` / `openssl` / `openssl_with_aes` / `windows` / `polarssl` |
-| `HAVE_SSL` | `0` | 启用远程管理 HTTPS（需 OpenSSL）：`make HAVE_SSL=1` |
-| `USE_THREADS` | 自动 | 启用 pthreads 并发：`make USE_THREADS=1` |
-| `MAX_THREADS` | `16` | 最大并发连接数 |
-| `USE_MSRPC` | `0` | Windows 下启用 MS RPC 传输 |
-| `PROGRAM_NAME` | `bin/vlmcsd` | 服务端输出路径 |
-| `CLIENT_NAME` | `bin/vlmcs` | 客户端输出路径 |
-| `MULTI_NAME` | `bin/vlmcsdmulti` | 多调用二进制输出路径 |
-| `STRIP` | `1` | 是否 strip 调试符号 |
-
-示例：
-
-```bash
-# 启用 HTTPS 远程管理（需 libssl-dev）
-make HAVE_SSL=1 CRYPTO=openssl
-
-# 重命名输出为 ckmsd / ckms
-make PROGRAM_NAME=bin/ckmsd CLIENT_NAME=bin/ckms
-
-# Windows 交叉编译
-make CC=x86_64-w64-mingw32-gcc PROGRAM_NAME=bin/ckmsd.exe CLIENT_NAME=bin/ckms.exe
-```
-
-> 默认 `RemoteUrl` 使用 HTTP，因此不启用 `HAVE_SSL` 也能正常工作。仅当远端管理地址为 `https://` 时才需启用。
-
-详细的 OpenSSL 相关说明见 [README.openssl](README.openssl)，常见构建问题见 [README.compile-and-pre-built-binaries](README.compile-and-pre-built-binaries)。
+> 默认使用内置加密 (`CRYPTO=internal`)，**不依赖 OpenSSL**，零外部依赖即可运行。
 
 ---
 
-## 配置文件
+## 快速开始
 
-CKMS 通过 `config.ini`（INI 格式）配置扩展功能。使用 `-i` 指定路径，运行时发送 `SIGHUP` 可热重载。
-
-```ini
-; === Anti-CC 防护 ===
-; 单 IP 在时间窗口内最大请求数，超出即拒绝
-MaxRequests=20
-; 时间窗口（分钟）
-WindowMinutes=1
-
-; === 远程管理 ===
-; 是否启用远程管理（心跳上报 + 配置同步）
-RemoteEnable=false
-; 远端管理 API 地址（末尾保留斜杠）
-RemoteUrl=http://localhost/ckms/web/api/
-; 远程管理认证密钥（需与 Web 后台服务器配置中的 API Key 一致）
-RemoteApiKey=your-api-key-here
-
-; === 公网 IP 发现 ===
-; 启用后通过 ip.xuanlove.host / ip.3322.net 获取真实公网 IP 上报
-; 禁用时使用本地网卡地址
-RemoteIPEnable=false
-
-; === GeoIP 过滤 ===
-; 启用按国家码过滤激活请求
-GeoFilterEnable=false
-; 允许的国家码（逗号分隔），如 CN,US,JP；为空表示全部允许
-GeoAllowCountries=
-
-; === 日志 ===
-; 是否启用日志
-LogEnabled=true
-; 日志保留天数（0 = 永久保留）
-LogRetentionDays=30
-; 日志目录（相对程序目录）
-LogDir=Log
-```
-
-所有字段均为可选，缺失时使用上述默认值。
-
----
-
-## 使用方式
-
-### 启动 KMS 服务器
+### 1. 下载并启动服务端
 
 ```bash
-# 默认监听 0.0.0.0/[::]:1688
-./ckmsd
+# Linux
+chmod +x ckmsd
+./ckmsd                          # 默认监听 0.0.0.0:1688
 
-# 加载 INI 配置
-./ckmsd -i /path/to/config.ini
-
-# 指定监听地址
-./ckmsd -L 192.168.1.10:1688
-
-# 仅监听私网地址（公网不可达）
-./ckmsd -o1
-
-# 后台运行 + PID 文件
-./ckmsd -D -p /var/run/ckmsd.pid
-
-# 查看全部选项
-./ckmsd -h
+# Windows (管理员 cmd)
+ckmsd.exe                        # 或注册为系统服务：ckmsd.exe -s
 ```
 
-### 测试连接
+### 2. 验证连接
 
 ```bash
-./ckms                          # 测试 127.0.0.1:1688
-./ckms 192.168.1.10:1688        # 测试远端
-./ckms .example.com             # 通过 DNS SRV 自动发现
-./ckms -v                       # 输出详细信息
-./ckms -l Windows               # 查看可用应用清单
+./ckms                           # 测试本地 127.0.0.1:1688
+./ckms 192.168.1.10:1688         # 测试远端服务器
 ```
 
-### Windows 客户端激活
+### 3. 客户端激活
 
-以管理员身份运行 cmd：
+**Windows**（管理员 cmd）：
 
 ```cmd
 slmgr /skms <服务器IP>:1688
 slmgr /ipk <GVLK>
 slmgr /ato
-slmgr /xpr
+slmgr /xpr                         :: 查看激活状态
 ```
 
-### Office 客户端激活
-
-进入 Office 安装目录后：
+**Office**（进入 Office 安装目录）：
 
 ```cmd
 cscript ospp.vbs /sethst:<服务器IP>
 cscript ospp.vbs /setprt:1688
 cscript ospp.vbs /inpkey:<GVLK>
 cscript ospp.vbs /act
-cscript ospp.vbs /dstatus
 ```
 
-GVLK（批量授权密钥）列表见 `man/vlmcsd.7`。
+> GVLK（批量授权密钥）列表详见 `man/vlmcsd.7`。
 
-### Windows 注册为系统服务
+---
+
+## 编译教程
+
+### 环境依赖
+
+| 依赖 | 用途 | 安装命令 (Debian/Ubuntu) |
+|:---|:---|:---|
+| gcc / clang | 主编译器 | `apt-get install build-essential` |
+| GNU make | 构建工具 | `apt-get install make` |
+| libssl-dev | HTTPS 远程管理（可选） | `apt-get install libssl-dev` |
+| gcc-multilib | i386 交叉编译（可选） | `apt-get install gcc-multilib libc6-dev-i386` |
+| gcc-aarch64-linux-gnu | ARM64 交叉编译（可选） | `apt-get install gcc-aarch64-linux-gnu` |
+| MinGW-w64 | Windows 交叉编译（可选） | `apt-get install gcc-mingw-w64-x86-64 gcc-mingw-w64-i686` |
+
+### 本机编译
+
+```bash
+cd src
+make                              # 编译服务端 + 客户端
+make allmulti                     # 额外编译多调用二进制
+```
+
+输出位于 `bin/`：`vlmcsd`（服务端）、`vlmcs`（客户端）、`vlmcsdmulti`（多调用）。
+
+### 全平台一键构建
+
+仓库自带 `build-release.sh`，一次性生成 5 个平台的二进制：
+
+```bash
+./build-release.sh                # 产物输出到 release/
+```
+
+### Docker 多架构构建
+
+```bash
+docker build -f Dockerfile.build --target export-amd64 -o ckms-amd64 .
+```
+
+### 编译选项
+
+通过 `make KEY=VALUE` 传入：
+
+| 选项 | 默认值 | 说明 |
+|:---|:---|:---|
+| `CRYPTO` | `internal` | 加密后端：`internal` / `openssl` / `openssl_with_aes` / `windows` / `polarssl` |
+| `HAVE_SSL` | `0` | 启用远程管理 HTTPS（需 OpenSSL） |
+| `USE_THREADS` | 自动 | 启用 pthreads 并发 |
+| `MAX_THREADS` | `16` | 最大并发连接数 |
+| `USE_MSRPC` | `0` | Windows 下启用 MS RPC 传输（更高兼容性） |
+| `PROGRAM_NAME` | `bin/vlmcsd` | 服务端输出路径 |
+| `CLIENT_NAME` | `bin/vlmcs` | 客户端输出路径 |
+| `STRIP` | `1` | 是否 strip 调试符号 |
+
+**示例：**
+
+```bash
+# 启用 HTTPS 远程管理
+make HAVE_SSL=1 CRYPTO=openssl
+
+# 自定义输出名称
+make PROGRAM_NAME=bin/ckmsd CLIENT_NAME=bin/ckms
+
+# Windows 交叉编译
+make CC=x86_64-w64-mingw32-gcc PROGRAM_NAME=bin/ckmsd.exe CLIENT_NAME=bin/ckms.exe
+```
+
+> 更多 OpenSSL 与构建细节见 [README.openssl](README.openssl) 和 [README.compile-and-pre-built-binaries](README.compile-and-pre-built-binaries)。
+
+---
+
+## 配置文件
+
+CKMS 通过 `config.ini`（INI 格式）统一配置扩展功能。使用 `-i` 指定路径，运行中发送 `SIGHUP` 可**热重载**。
+
+```ini
+; =============== Anti-CC 防护 ===============
+MaxRequests=20                ; 单 IP 时间窗口内最大请求数，超出即拒绝
+WindowMinutes=1               ; 时间窗口（分钟）
+
+; =============== 远程管理 ===============
+RemoteEnable=false            ; 启用心跳上报 + 配置同步
+RemoteUrl=http://localhost/ckms/web/api/
+RemoteApiKey=your-api-key     ; 认证密钥（需与 Web 后台一致）
+
+; =============== 公网 IP 发现 ===============
+RemoteIPEnable=false          ; 启用后通过探针获取真实公网 IP（NAT 穿透）
+
+; =============== GeoIP 过滤 ===============
+GeoFilterEnable=false         ; 启用按国家码过滤
+GeoAllowCountries=            ; 允许的国家码，逗号分隔，如 CN,US,JP
+
+; =============== 日志 ===============
+LogEnabled=true               ; 启用日志
+LogRetentionDays=30           ; 保留天数（0 = 永久保留）
+LogDir=Log                    ; 日志目录（相对程序目录）
+```
+
+---
+
+## 使用方式
+
+### 服务端启动参数
+
+```bash
+./ckmsd                                  # 默认监听 0.0.0.0:1688
+./ckmsd -i /path/to/config.ini           # 加载 INI 配置
+./ckmsd -L 192.168.1.10:1688             # 指定监听地址
+./ckmsd -o1                              # 仅监听私网地址（公网不可达）
+./ckmsd -D -p /var/run/ckmsd.pid         # 后台运行 + PID 文件
+./ckmsd -h                               # 查看全部选项
+```
+
+### 客户端调试
+
+```bash
+./ckms                                   # 测试 127.0.0.1:1688
+./ckms 192.168.1.10:1688                 # 测试远端
+./ckms .example.com                      # 通过 DNS SRV 自动发现
+./ckms -v                                # 详细信息
+./ckms -l Windows                        # 查看可用应用清单
+```
+
+### Windows 系统服务
 
 ```cmd
-ckmsd.exe -s
+ckmsd.exe -s                             :: 安装为系统服务（C:\ckmsd）
 ```
 
-服务安装到 `C:\ckmsd`，可通过 `services.msc` 管理。
+通过 `services.msc` 管理服务状态。
 
 ### 多调用二进制
 
-通过软链接复用同一可执行文件：
+通过软链接复用同一可执行文件，节省磁盘空间：
 
 ```bash
 ln -s ckmsdmulti ckmsd
@@ -299,22 +257,22 @@ chown -R www-data:www-data /var/www/html/ckms/data
 chmod -R 755 /var/www/html/ckms/data
 ```
 
-浏览器访问 `http://your-host/ckms/`，默认密码 `admin123`（首次登录后请立即修改）。
+访问 `http://your-host/ckms/`，**默认密码 `admin123`**（首次登录后请立即修改）。
 
-### 功能
+### 功能一览
 
-- **服务器管理**：添加服务器（自动生成 API Key）、查看在线状态、重置 Key、删除
-- **白名单 / 黑名单**：在线编辑，支持 IP、IP 段、子网掩码
-- **系统设置**：时区、Anti-CC 参数、日志保留、GeoIP 过滤、心跳超时、状态页可见内容
-- **申请管理**：审批用户自助提交的白名单申请
-- **状态页**：`/ckms/status.php`，公开展示服务器状态（可见内容由管理员配置）
+| 模块 | 功能 |
+|:---|:---|
+| **服务器管理** | 添加服务器（自动生成 API Key）、在线状态、版本、地区、封禁 IP 数、重置 Key、删除 |
+| **黑白名单** | 在线编辑白名单 / 黑名单，支持单 IP、IP 段、CIDR 子网 |
+| **系统设置** | 时区、Anti-CC 参数、日志保留、GeoIP 过滤、心跳超时、状态页可见内容 |
+| **申请管理** | 审批用户自助提交的白名单申请 |
+| **状态页** | `/ckms/status.php` 公开展示服务器状态（可见内容由管理员配置） |
 
 ### 数据持久化
 
-所有数据保存在 `web/data/`：
-
 | 文件 | 内容 |
-| --- | --- |
+|:---|:---|
 | `servers.json` | 服务器列表（名称、API Key、心跳、版本、封禁 IP） |
 | `whitelist.txt` | 白名单 |
 | `blacklist.txt` | 黑名单 |
@@ -322,23 +280,25 @@ chmod -R 755 /var/www/html/ckms/data
 | `admin.json` | 管理员密码哈希与全局配置 |
 | `login_fails.json` | 登录失败计数（防爆破） |
 
-> 数据写入采用临时文件 + `rename` 原子操作，并自动备份到 `.bak`。即使进程崩溃也不会丢失数据。
+> 数据写入采用 **临时文件 + rename 原子操作**，写入前自动备份到 `.bak`。即使进程崩溃也不会丢失数据，多服务器并发心跳安全可靠。
 
 ---
 
 ## 远程管理与心跳
 
-启用 `RemoteEnable=true` 后，`ckmsd` 会：
+启用 `RemoteEnable=true` 后，`ckmsd` 自动与远端管理后台保持双向同步：
 
-1. **每 120 秒** 向 `RemoteUrl/api/heartbeat.php` 发送心跳，上报版本、监听地址、封禁 IP 列表
-2. **每 600 秒** 从 `RemoteUrl/api/config.php` 拉取最新白名单、黑名单、Anti-CC 参数、GeoIP 配置
+| 周期 | 方向 | 内容 |
+|:---|:---|:---|
+| **每 120 秒** | 上报 | 心跳：版本、监听地址、封禁 IP 列表、在线状态 |
+| **每 600 秒** | 拉取 | 配置：白名单、黑名单、Anti-CC 参数、GeoIP 配置 |
 
 ### 认证机制
 
-API 通过四元组鉴权，防止重放和未授权访问：
+API 通过四元组鉴权，有效防止重放和未授权访问：
 
 | Header | 说明 |
-| --- | --- |
+|:---|:---|
 | `x-api-key` | 服务器 API Key（管理后台生成） |
 | `x-nonce` | 随机串（防重放） |
 | `x-timestamp` | 时间戳（防重放） |
@@ -346,10 +306,10 @@ API 通过四元组鉴权，防止重放和未授权访问：
 
 ### 配置流程
 
-1. 在 Web 后台添加服务器，获得 API Key
+1. 在 Web 后台 **添加服务器**，获得 API Key
 2. 将 API Key 填入 `config.ini` 的 `RemoteApiKey`
 3. 设置 `RemoteEnable=true`
-4. 重启 `ckmsd` 或发送 `SIGHUP`
+4. 重启 `ckmsd` 或发送 `SIGHUP` 热重载
 
 ---
 
@@ -357,30 +317,31 @@ API 通过四元组鉴权，防止重放和未授权访问：
 
 ### 安全
 
-- **默认密码**：Web 后台默认密码为 `admin123`，部署后请立即修改。
-- **API Key 保密**：`RemoteApiKey` 等同于服务器身份凭证，切勿泄露。
-- **端口暴露**：1688 端口暴露到公网时务必启用 Anti-CC 和白名单，否则易被滥用。
-- **HTTPS**：远程管理走 HTTP 时，API Key 以明文 Header 传输。生产环境建议启用 `HAVE_SSL=1` 并使用 `https://` 地址。
+> **部署后务必执行以下安全配置。**
+
+- **修改默认密码**：Web 后台默认密码 `admin123`，部署后立即修改。
+- **保护 API Key**：`RemoteApiKey` 等同于服务器身份凭证，切勿泄露。
+- **端口管控**：1688 端口暴露公网时，务必启用 Anti-CC 和白名单，防止被滥用。
+- **启用 HTTPS**：远程管理走 HTTP 时 API Key 以明文传输，生产环境建议 `make HAVE_SSL=1` 并使用 `https://` 地址。
 
 ### 数据
 
 - Web 后台数据写入为原子操作（临时文件 + rename + `.bak` 备份），多服务器并发心跳不会丢数据。
-- `data/` 目录需对 Web 服务器用户可读写。
-- 定期备份 `data/` 目录以防万一。
+- `data/` 目录需对 Web 服务器用户可读写，建议定期备份。
 
 ### 编译
 
-- **SSL 可选**：`ckms_remote.c` 的 SSL 支持由 `make HAVE_SSL=1` 控制。默认不启用，远程管理走纯 HTTP。仅当 `RemoteUrl` 为 `https://` 时才需启用。
-- **i386 编译**：需安装 `gcc-multilib` 与 `libc6-dev-i386`，使用 `make CFLAGS=-m32 LDFLAGS=-m32`。
-- **MinGW 编译**：原生 PE，不依赖 Cygwin。如启用 `HAVE_SSL` 需额外链接 `-lssl -lcrypto -lcrypt32`。
+- **SSL 可选**：默认不启用 SSL，远程管理走纯 HTTP。仅当 `RemoteUrl` 为 `https://` 时才需 `make HAVE_SSL=1`。
+- **i386 编译**：需 `gcc-multilib` + `libc6-dev-i386`，使用 `make CFLAGS=-m32 LDFLAGS=-m32`。
+- **MinGW 编译**：原生 PE，不依赖 Cygwin。启用 `HAVE_SSL` 时需额外链接 `-lssl -lcrypto -lcrypt32`。
 - **MS RPC**：仅 Windows 下可用（`make USE_MSRPC=1`），提供与原生 KMS 更高的兼容性。
 
 ### 运行
 
-- **充值计数**：KMS 服务器需达到最小客户端计数才会响应激活（Windows 25 个，其他 5 个）。可用 `ckms` 手动发送请求充值。
-- **防火墙**：确保 TCP 1688 入站放行；若启用远程管理，确保 `ckmsd` 能访问 `RemoteUrl`。
-- **日志**：日志按天写入 `LogDir`，注意磁盘空间。`LogRetentionDays=0` 表示永久保留。
-- **公网 IP**：`RemoteIPEnable=false` 时上报的是本地网卡 IP。若服务器在 NAT 后，启用该项可上报真实公网 IP。
+- **充值计数**：KMS 服务器需达到最小客户端计数才会响应激活（Windows 25 个，Office 5 个）。可用 `ckms` 手动发送请求充值。
+- **防火墙**：确保 TCP 1688 入站放行；启用远程管理时确保 `ckmsd` 可访问 `RemoteUrl`。
+- **日志磁盘**：日志按天写入 `LogDir`，注意磁盘空间。`LogRetentionDays=0` 表示永久保留。
+- **NAT 环境**：`RemoteIPEnable=false` 时上报本地网卡 IP；服务器在 NAT 后时启用该项可上报真实公网 IP。
 
 ---
 
@@ -389,53 +350,65 @@ API 通过四元组鉴权，防止重放和未授权访问：
 `man/` 目录提供完整的 man page：
 
 | 文件 | 内容 |
-| --- | --- |
-| `man/vlmcsd.7` | KMS 概念与快速上手 |
-| `man/vlmcsd.8` | `ckmsd` 全部命令行选项 |
-| `man/vlmcs.1` | `ckms` 客户端使用 |
-| `man/vlmcsdmulti.1` | 多调用二进制说明 |
-| `man/vlmcsd.ini.5` | INI 配置文件语法 |
-| `man/vlmcsd-floppy.7` | `floppy144.vfd` 启动盘使用 |
+|:---|:---|
+| `vlmcsd.7` | KMS 概念与快速上手 |
+| `vlmcsd.8` | `ckmsd` 全部命令行选项 |
+| `vlmcs.1` | `ckms` 客户端使用 |
+| `vlmcsdmulti.1` | 多调用二进制说明 |
+| `vlmcsd.ini.5` | INI 配置文件语法 |
+| `vlmcsd-floppy.7` | `floppy144.vfd` 启动盘使用 |
 
 ---
 
 ## 目录结构
 
 ```
-.
-├── src/                  # 核心源码
-│   ├── ckms_*.c          # CKMS 扩展（config/acl/log/remote/service）
-│   ├── vlmcsd.c          # KMS 服务端主程序
-│   ├── vlmcs.c           # KMS 客户端主程序
-│   ├── vlmcsdmulti.c     # 多调用入口
-│   ├── kms.c, crypto.c   # KMS 协议与加密
-│   ├── rpc.c, msrpc-*.c  # MS RPC 支持
-│   ├── GNUmakefile       # 构建脚本
-│   └── config.h          # 编译时配置
-├── man/                  # man page 源文件
-├── web/                  # PHP 管理后台
-│   ├── index.php         # 管理面板
-│   ├── status.php        # 公开状态页
-│   └── api/              # REST API
-│       ├── _lock.php     # 原子 JSON 读写（崩溃安全）
-│       ├── heartbeat.php # 心跳接收
-│       ├── config.php    # 配置同步
-│       ├── apply.php     # 白名单申请
-│       ├── geo.php       # GeoIP 解析
-│       └── status.php    # 状态查询
-├── config.ini            # CKMS 默认配置
-├── GNUmakefile           # 主构建入口
-├── Makefile              # BSD make 兼容包装
-├── Dockerfile.build      # Docker 多架构构建
-├── build-all.sh          # Linux 三架构交叉编译
-├── build-release.sh      # 全平台发布构建脚本
-└── README*               # 文档
+ckms/
+├── src/                      # 核心源码
+│   ├── ckms_config.c         #   INI 配置加载 + 热重载
+│   ├── ckms_acl.c            #   Anti-CC + 黑白名单
+│   ├── ckms_log.c            #   按天日志 + 自动清理
+│   ├── ckms_remote.c         #   心跳上报 + 配置同步
+│   ├── ckms_service.c        #   Windows 系统服务
+│   ├── vlmcsd.c              #   KMS 服务端主程序
+│   ├── vlmcs.c               #   KMS 客户端主程序
+│   ├── vlmcsdmulti.c         #   多调用入口
+│   ├── kms.c / crypto.c      #   KMS 协议与加密
+│   ├── rpc.c / msrpc-*.c     #   MS RPC 支持
+│   ├── GNUmakefile           #   构建脚本
+│   └── config.h              #   编译时配置
+├── man/                      # man page 源文件
+├── web/                      # PHP 管理后台
+│   ├── index.php             #   管理面板
+│   ├── status.php            #   公开状态页
+│   └── api/                  #   REST API
+│       ├── _lock.php         #     原子 JSON 读写（崩溃安全）
+│       ├── heartbeat.php     #     心跳接收
+│       ├── config.php        #     配置同步
+│       ├── apply.php         #     白名单申请
+│       ├── geo.php           #     GeoIP 解析
+│       └── status.php        #     状态查询
+├── config.ini                # CKMS 默认配置
+├── GNUmakefile               # 主构建入口
+├── Makefile                  # BSD make 兼容包装
+├── Dockerfile.build          # Docker 多架构构建
+├── build-all.sh              # Linux 三架构交叉编译
+├── build-release.sh          # 全平台发布构建脚本
+└── README*                   # 文档
 ```
 
 ---
 
 ## 协议与致谢
 
-- 主项目使用 MIT 协议，详见 [LICENSE](LICENSE)。
+- 本项目使用 **MIT 协议**，详见 [LICENSE](LICENSE)。
 - 核心 KMS 实现源自 [vlmcsd](https://github.com/Wind4/vlmcsd)（Hotbird64）。
 - Debian / Docker 子模块分别托管在 `Wind4/vlmcsd-debian`、`Wind4/vlmcsd-docker`。
+
+---
+
+<div align="center">
+
+**CKMS** · 由 xuanlove 维护
+
+</div>
