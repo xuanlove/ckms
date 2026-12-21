@@ -8,12 +8,21 @@
  */
 define('DATA_DIR', __DIR__ . '/../data');
 
+require_once __DIR__ . '/_lock.php';
+
 $is_admin = false;
 if (session_status() === PHP_SESSION_NONE) {
     if (PHP_VERSION_ID >= 70000) @session_start(array('read_and_close' => true));
     else @session_start();
 }
-if (!empty($_SESSION['admin_logged_in'])) $is_admin = true;
+if (!empty($_SESSION['admin_logged_in'])) {
+    /* Enforce the same inactivity timeout as the admin panel. This endpoint is
+     * read-only and does not refresh last_activity, so an abandoned session
+     * stops granting admin-level data after CKMS_SESSION_TIMEOUT seconds. */
+    $last = isset($_SESSION['last_activity']) ? (int)$_SESSION['last_activity'] : 0;
+    if ($last > 0 && (time() - $last) <= CKMS_SESSION_TIMEOUT) $is_admin = true;
+}
+if (PHP_VERSION_ID < 70000 && session_status() === PHP_SESSION_ACTIVE) session_write_close();
 
 $admin_cfg = array();
 if (file_exists(DATA_DIR . '/admin.json')) {

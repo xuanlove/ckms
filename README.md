@@ -403,7 +403,7 @@ chmod -R 755 /var/www/html/ckms/data
 | Header | 说明 |
 |:---|:---|
 | `x-api-key` | 服务器 API Key（管理后台生成） |
-| `x-nonce` | 每次请求随机生成 |
+| `x-nonce` | 每次请求随机生成；服务端记录已用 nonce（`data/nonces.json`），有效期内重复即拒绝 |
 | `x-timestamp` | 当前 Unix 时间戳，服务端仅接受 ±300 秒内的请求 |
 | `x-signature` | `HMAC-SHA256(path\|nonce\|timestamp, api_key)`（十六进制） |
 

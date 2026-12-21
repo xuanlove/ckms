@@ -8,9 +8,10 @@ if (!$api_key) { http_response_code(401); die(json_encode(array('error' => 'miss
 
 require_once __DIR__ . '/_lock.php';
 
-/* Verify the optional request signature (HMAC-SHA256 + timestamp freshness) */
+/* Verify the optional request signature (HMAC-SHA256 + timestamp freshness + replay protection) */
 $sig = ckms_verify_signature($api_key, $headers);
 if ($sig === -1) { http_response_code(401); die(json_encode(array('error' => 'stale timestamp'))); }
+if ($sig === -2) { http_response_code(401); die(json_encode(array('error' => 'replayed request'))); }
 if ($sig === 0) { http_response_code(403); die(json_encode(array('error' => 'invalid signature'))); }
 
 $data_file = __DIR__ . '/../data/servers.json';

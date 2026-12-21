@@ -26,7 +26,7 @@ $hb_timeout = isset($admin_cfg['heartbeat_timeout']) ? (int)$admin_cfg['heartbea
 $logged_in = false;
 if (isset($_SESSION['admin_logged_in']) && $_SESSION['admin_logged_in']) {
     $inactive = time() - (isset($_SESSION['last_activity']) ? $_SESSION['last_activity'] : 0);
-    if ($inactive > 1800) { session_destroy(); header('Location: '.strtok($_SERVER['REQUEST_URI'],'?')); exit; }
+    if ($inactive > CKMS_SESSION_TIMEOUT) { session_destroy(); header('Location: '.strtok($_SERVER['REQUEST_URI'],'?')); exit; }
     $_SESSION['last_activity'] = time();
     $logged_in = true;
 }

@@ -112,13 +112,55 @@ function save_json($file, $data)
     return atomic_json_write($file, $data);
 }
 
+/** Admin session inactivity timeout in seconds (shared by index.php and api/status.php) */
+if (!defined('CKMS_SESSION_TIMEOUT')) define('CKMS_SESSION_TIMEOUT', 1800);
+
+/**
+ * Record a nonce for replay protection. Returns true if the nonce is new
+ * (request may proceed), false if it was already used within the validity
+ * window or if the nonce store cannot be updated (fail closed).
+ */
+function _ckms_nonce_accept($nonce)
+{
+    $file = __DIR__ . '/../data/nonces.json';
+    $now = time();
+    $ttl = 900; /* > 2x the +/-300s timestamp window */
+    $accepted = false;
+
+    $ok = atomic_json_update($file, array(), function (&$d) use ($nonce, $now, $ttl, &$accepted) {
+        if (!is_array($d)) $d = array();
+        /* Purge expired nonces */
+        $kept = array();
+        foreach ($d as $k => $exp) {
+            if ((int)$exp > $now) $kept[$k] = (int)$exp;
+        }
+        $d = $kept;
+        if (isset($d[$nonce])) { $accepted = false; return true; }
+        /* Bound the table: evict the entry closest to expiry */
+        if (count($d) >= 4096) {
+            $minK = null; $minV = PHP_INT_MAX;
+            foreach ($d as $k => $v) { if ($v < $minV) { $minV = $v; $minK = $k; } }
+            if ($minK !== null) unset($d[$minK]);
+        }
+        $d[$nonce] = $now + $ttl;
+        $accepted = true;
+        return true;
+    });
+
+    return $ok && $accepted;
+}
+
 /**
  * Verify the optional CKMS request signature.
  * Signature = HMAC-SHA256("path|nonce|timestamp", api_key), hex encoded.
  * Requests without signature headers are accepted (returns 1) for backwards
  * compatibility; if any header is present, all must be valid.
  *
- * Returns: 1 = valid (or unsigned), 0 = bad signature, -1 = stale/bad timestamp.
+ * Returns:
+ *   1  = valid (or unsigned)
+ *   0  = bad signature
+ *  -1  = stale/bad timestamp or malformed nonce
+ *  -2  = replayed nonce
  */
 function ckms_verify_signature($api_key, $headers)
 {
@@ -128,8 +170,14 @@ function ckms_verify_signature($api_key, $headers)
     if ($nonce === '' || $timestamp === '' || $client_sig === '') return 1;
 
     if (!ctype_digit($timestamp) || abs(time() - (int)$timestamp) > 300) return -1;
+    if (!preg_match('/^[A-Za-z0-9_.-]{8,64}$/', $nonce)) return -1;
 
     $path = parse_url($_SERVER['REQUEST_URI'], PHP_URL_PATH);
     $expected = hash_hmac('sha256', $path . '|' . $nonce . '|' . $timestamp, $api_key);
-    return hash_equals($expected, $client_sig) ? 1 : 0;
+    if (!hash_equals($expected, $client_sig)) return 0;
+
+    /* Replay protection: each nonce is accepted only once */
+    if (!_ckms_nonce_accept($nonce)) return -2;
+
+    return 1;
 }
