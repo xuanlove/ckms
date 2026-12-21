@@ -414,35 +414,51 @@ static int geo_query_country(const char* ip_str, char* country, int country_size
 	return i;
 }
 
-static const char* geo_get_country(const char* ip_str)
+/* Returns 1 and fills country_out on success, 0 on failure.
+ * Takes ACL_LOCK internally and never holds it across network I/O. */
+static int geo_get_country(const char* ip_str, char* country_out, int out_size)
 {
 	uint32_t ip_int = ip_to_uint32(ip_str);
 	time_t now = time(NULL);
+	int found = 0;
 
-	/* Check cache */
+	/* Cache lookup */
+	ACL_LOCK();
 	for (int i = 0; i < g_geo_cache_count; i++) {
 		if (g_geo_cache[i].ip == ip_int && (now - g_geo_cache[i].cached_at) < 3600) {
-			return g_geo_cache[i].country_code;
+			vlmcsd_snprintf(country_out, out_size, "%s", g_geo_cache[i].country_code);
+			found = 1;
+			break;
 		}
 	}
-
-	/* Evict old entries */
-	int w = 0;
-	for (int i = 0; i < g_geo_cache_count; i++) {
-		if ((now - g_geo_cache[i].cached_at) < 3600) g_geo_cache[w++] = g_geo_cache[i];
+	if (!found) {
+		/* Evict old entries */
+		int w = 0;
+		for (int i = 0; i < g_geo_cache_count; i++) {
+			if ((now - g_geo_cache[i].cached_at) < 3600) g_geo_cache[w++] = g_geo_cache[i];
+		}
+		g_geo_cache_count = w;
 	}
-	g_geo_cache_count = w;
+	ACL_UNLOCK();
+	if (found) return 1;
 
-	/* Query API */
-	char country[8] = {0};
-	if (g_geo_cache_count < MAX_GEO_CACHE && geo_query_country(ip_str, country, sizeof(country)) > 0) {
-		g_geo_cache[g_geo_cache_count].ip = ip_int;
-		vlmcsd_snprintf(g_geo_cache[g_geo_cache_count].country_code, sizeof(g_geo_cache[0].country_code), "%s", country);
-		g_geo_cache[g_geo_cache_count].cached_at = now;
-		g_geo_cache_count++;
-		return g_geo_cache[g_geo_cache_count - 1].country_code;
+	/* Query API without holding the ACL lock */
+	{
+		char country[8] = {0};
+		if (geo_query_country(ip_str, country, sizeof(country)) > 0) {
+			ACL_LOCK();
+			if (g_geo_cache_count < MAX_GEO_CACHE) {
+				g_geo_cache[g_geo_cache_count].ip = ip_int;
+				vlmcsd_snprintf(g_geo_cache[g_geo_cache_count].country_code, sizeof(g_geo_cache[0].country_code), "%s", country);
+				g_geo_cache[g_geo_cache_count].cached_at = time(NULL);
+				g_geo_cache_count++;
+			}
+			ACL_UNLOCK();
+			vlmcsd_snprintf(country_out, out_size, "%s", country);
+			return 1;
+		}
 	}
-	return "??";
+	return 0;
 }
 
 static int is_country_allowed(const char* country)
@@ -464,27 +480,37 @@ static int is_country_allowed(const char* country)
 static void check_anomaly(const char* ip_str)
 {
 	uint32_t ip_int = ip_to_uint32(ip_str);
-	if (!ip_int) return;
 	time_t now = time(NULL);
+	int log_it = 0;
+	int cnt = 0;
+	long elapsed = 0;
 
+	if (!ip_int) return;
+
+	ACL_LOCK();
 	for (int i = 0; i < g_anomaly_count; i++) {
 		if (g_anomaly[i].ip == ip_int) {
 			g_anomaly[i].conn_count++;
 			g_anomaly[i].last_seen = now;
 			if (g_anomaly[i].conn_count == 50 && (now - g_anomaly[i].first_seen) < 60) {
-				ckms_log_generic("ANOMALY: %s made %d connections in %lds",
-					ip_str, g_anomaly[i].conn_count, (long)(now - g_anomaly[i].first_seen));
+				log_it = 1;
+				cnt = g_anomaly[i].conn_count;
+				elapsed = (long)(now - g_anomaly[i].first_seen);
 			}
+			ACL_UNLOCK();
+			if (log_it) ckms_log_generic("ANOMALY: %s made %d connections in %lds", ip_str, cnt, elapsed);
 			return;
 		}
 	}
 
 	/* Evict old */
-	int w = 0;
-	for (int i = 0; i < g_anomaly_count; i++) {
-		if ((now - g_anomaly[i].last_seen) < 300) g_anomaly[w++] = g_anomaly[i];
+	{
+		int w = 0;
+		for (int i = 0; i < g_anomaly_count; i++) {
+			if ((now - g_anomaly[i].last_seen) < 300) g_anomaly[w++] = g_anomaly[i];
+		}
+		g_anomaly_count = w;
 	}
-	g_anomaly_count = w;
 
 	if (g_anomaly_count < MAX_ANOMALY_ENTRIES) {
 		g_anomaly[g_anomaly_count].ip = ip_int;
@@ -493,6 +519,7 @@ static void check_anomaly(const char* ip_str)
 		g_anomaly[g_anomaly_count].last_seen = now;
 		g_anomaly_count++;
 	}
+	ACL_UNLOCK();
 }
 
 void ckms_acl_init()
@@ -549,22 +576,25 @@ int ckms_acl_check(const char* ip)
 	ACL_LOCK();
 	clean_expired_entries();
 
-	/* GeoIP filter */
+	/* Priority: whitelist > geo > blacklist > auto-ban > rate limit.
+	 * Whitelisted IPs are exempt from the GeoIP filter as well. */
+	if (is_ip_in_list(ip_int, g_whitelist, g_whitelist_count)) {
+		ACL_UNLOCK();
+		return CKMS_ACL_ALLOW;
+	}
+	ACL_UNLOCK();
+
+	/* GeoIP filter: may perform a network lookup, so it must not run while
+	 * the ACL lock is held. Fail closed: unresolvable countries are blocked. */
 	if (g_ckms_config.geo_filter_enabled && g_ckms_config.geo_allow_countries[0]) {
-		const char* cc = geo_get_country(ip);
-		if (!is_country_allowed(cc)) {
-			ACL_UNLOCK();
+		char cc[16];
+		if (!geo_get_country(ip, cc, sizeof(cc)) || !is_country_allowed(cc)) {
 			ckms_log_ban(ip, "GeoIP blocked");
 			return CKMS_ACL_DENY;
 		}
 	}
 
-	/* Priority: whitelist > blacklist > auto-ban */
-	if (is_ip_in_list(ip_int, g_whitelist, g_whitelist_count)) {
-		ACL_UNLOCK();
-		return CKMS_ACL_ALLOW;
-	}
-
+	ACL_LOCK();
 	if (is_ip_in_list(ip_int, g_blacklist, g_blacklist_count)) {
 		ckms_log_ban(ip, "Blacklisted");
 		ACL_UNLOCK();

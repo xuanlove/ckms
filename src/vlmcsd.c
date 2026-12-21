@@ -272,8 +272,11 @@ static __noreturn void usage()
 {
 	printerrorf("vlmcsd %s\n"
 		"\nUsage:\n"
-		"   %s [ options ]\n\n"
+		"   %s [ options ]\n"
+		"   %s install | uninstall\n\n"
 		"Where:\n"
+		"  install\t\tinstall CKMS as a system service (systemd/init.d/NT)\n"
+		"  uninstall\t\tremove the CKMS system service\n"
 #		if !defined(_WIN32) && !defined(NO_USER_SWITCH)
 		"  -u <user>\t\tset uid to <user>\n"
 		"  -g <group>\t\tset gid to <group>\n"
@@ -380,7 +383,7 @@ static __noreturn void usage()
 		"  -V\t\t\tdisplay version information and exit\n"
 #		endif // NO_VERSION_INFORMATION
 		,
-		Version, global_argv[0]);
+		Version, global_argv[0], global_argv[0]);
 
 	exit(VLMCSD_EINVAL);
 }

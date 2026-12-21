@@ -165,7 +165,7 @@ docker build -f Dockerfile.build --target export-amd64 -o ckms-amd64 .
 |:---|:---|:---|
 | `CRYPTO` | `internal` | 加密后端：`internal` / `openssl` / `openssl_with_aes` / `openssl_with_aes_soft` / `windows` / `polarssl` |
 | `HAVE_SSL` | `0` | 启用远程管理 HTTPS（需 OpenSSL）：`make HAVE_SSL=1` |
-| `USE_THREADS` | 自动 | 启用 pthreads 并发 |
+| `THREADS` | `1` | 启用 pthreads 线程模型；Anti-CC / 自动封禁 / 远程管理依赖此模式，仅无 pthreads 平台才设 `THREADS=0` |
 | `MAX_THREADS` | `16` | 最大并发连接数 |
 | `USE_MSRPC` | `0` | Windows 下启用 MS RPC 传输（更高兼容性） |
 | `PROGRAM_NAME` | `bin/vlmcsd` | 服务端输出路径 |
@@ -250,8 +250,8 @@ LogDir=Log                      ; 日志目录（相对程序目录）
 | `-P <port>` | 指定默认端口（需在 `-L` 之前使用） |
 | `-o0\|1\|2\|3` | 公网防护等级（`0`=无 / `1`=仅私网监听 / `2`=拒绝公网连接 / `3`=1+2） |
 | `-i <file>` | 加载 INI 配置文件 |
-| `-D` | 后台守护进程模式 |
-| `-e` | 同时输出到 stderr（便于调试 / systemd 日志） |
+| `-D` | 前台运行（默认以守护进程在后台运行；systemd 场景需 `-D`） |
+| `-e` | 日志同时输出到 stdout（便于调试 / systemd 日志） |
 | `-p <file>` | 写入 PID 文件 |
 | `-t <sec>` | TCP 连接超时（默认 30 秒） |
 | `-m <n>` | 最大并发客户端数 |
@@ -270,7 +270,7 @@ LogDir=Log                      ; 日志目录（相对程序目录）
 ./ckmsd -L 192.168.1.10:1688               # 指定监听地址
 ./ckmsd -o1                                # 仅监听私网地址（公网不可达）
 ./ckmsd -o3                                # 最高防护：仅私网 + 拒绝公网
-./ckmsd -D -p /var/run/ckmsd.pid           # 后台运行 + PID 文件
+./ckmsd -D -p /var/run/ckmsd.pid           # 前台运行 + PID 文件
 ./ckmsd -m 100 -t 10                       # 限制 100 并发，10 秒超时
 ./ckmsd -h                                 # 查看全部选项
 ```
@@ -337,6 +337,17 @@ chmod -R 755 /var/www/html/ckms/data
 
 访问 `http://your-host/ckms/`，**默认密码 `admin123`**（首次登录后请立即修改）。
 
+> **保护 data 目录**：`web/data/` 存放 API Key、密码哈希与黑白名单，禁止直接访问。
+> Apache 由内置 `data/.htaccess` 自动拦截；**nginx 必须手动加规则**；PHP 内置服务器用 `router.php`：
+>
+> ```nginx
+> location ^~ /ckms/web/data/ { deny all; }
+> ```
+>
+> ```bash
+> php -S 0.0.0.0:8080 -t /var/www/html/ckms/web /var/www/html/ckms/web/router.php
+> ```
+
 ### 8.2 功能一览
 
 | 模块 | 功能 |
@@ -354,12 +365,12 @@ chmod -R 755 /var/www/html/ckms/data
 
 | 接口 | 方法 | 鉴权 | 说明 |
 |:---|:---|:---|:---|
-| `api/heartbeat.php` | POST | `x-api-key` | 接收心跳：版本、监听地址、封禁 IP 列表 |
-| `api/config.php` | GET/POST | `x-api-key` + 可选 HMAC 签名 | 下发白名单、黑名单、Anti-CC / 日志 / GeoIP 配置 |
+| `api/heartbeat.php` | POST | `x-api-key` + HMAC 签名 | 接收心跳：版本、监听地址、封禁 IP 列表 |
+| `api/config.php` | GET | `x-api-key` + HMAC 签名 | 下发白名单、黑名单、Anti-CC / 日志 / GeoIP 配置 |
 | `api/apply.php` | POST | 无 | 用户提交白名单申请（`ip` / `remark` / `email`） |
 | `api/geo.php` | GET | 无 | `?ip=` 反查归属地（ip-api.xuanlove.host） |
-| `api/status.php` | GET | 无 | 公开状态 JSON：服务器列表、在线统计、可见配置项 |
-| `api/_lock.php` | - | - | 公共库：基于 `flock` 的原子 JSON 读写（读-改-写全程持锁） |
+| `api/status.php` | GET | 无 | 状态 JSON：匿名仅返回管理员开启的可见项；管理员会话返回完整数据 |
+| `api/_lock.php` | - | - | 公共库：`flock` + 临时文件 rename 的崩溃安全原子 JSON 读写（自动 `.bak` 恢复） |
 
 ### 8.4 数据持久化
 
@@ -372,7 +383,7 @@ chmod -R 755 /var/www/html/ckms/data
 | `admin.json` | 管理员密码哈希与全局配置 |
 | `login_fails.json` | 登录失败计数（防爆破） |
 
-> 所有 JSON 读写均通过 `_lock.php` 的 `flock` 文件锁串行化，避免并发写入损坏数据。
+> 所有 JSON 读写均通过 `_lock.php` 完成：`flock` 串行化 + 临时文件 `rename` 原子替换 + `.bak` 备份，进程崩溃不会损坏数据。
 
 ---
 
@@ -387,14 +398,14 @@ chmod -R 755 /var/www/html/ckms/data
 
 ### 认证机制
 
-API 通过四元组鉴权，有效防止重放和未授权访问：
+`ckmsd` 对每次心跳与配置请求自动签名，服务端校验签名与时间戳，有效防止重放和未授权访问：
 
 | Header | 说明 |
 |:---|:---|
 | `x-api-key` | 服务器 API Key（管理后台生成） |
-| `x-nonce` | 随机串（防重放） |
-| `x-timestamp` | 时间戳（防重放） |
-| `x-signature` | `HMAC-SHA256(path\|nonce\|timestamp, api_key)` |
+| `x-nonce` | 每次请求随机生成 |
+| `x-timestamp` | 当前 Unix 时间戳，服务端仅接受 ±300 秒内的请求 |
+| `x-signature` | `HMAC-SHA256(path\|nonce\|timestamp, api_key)`（十六进制） |
 
 ### 配置流程
 

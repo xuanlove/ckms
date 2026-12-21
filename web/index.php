@@ -12,53 +12,12 @@ if (!file_exists(DATA_DIR)) @mkdir(DATA_DIR, 0755, true);
 
 $timezones = array('Asia/Shanghai'=>'中国(UTC+8)','Asia/Tokyo'=>'日本(UTC+9)','Asia/Seoul'=>'韩国(UTC+9)','Asia/Singapore'=>'新加坡(UTC+8)','Asia/Hong_Kong'=>'香港(UTC+8)','Asia/Taipei'=>'台北(UTC+8)','Asia/Bangkok'=>'曼谷(UTC+7)','Asia/Kolkata'=>'印度(UTC+5:30)','Asia/Dubai'=>'迪拜(UTC+4)','Europe/London'=>'伦敦(UTC+0)','Europe/Berlin'=>'柏林(UTC+1)','Europe/Moscow'=>'莫斯科(UTC+3)','America/New_York'=>'纽约(UTC-5)','America/Chicago'=>'芝加哥(UTC-6)','America/Los_Angeles'=>'洛杉矶(UTC-8)','America/Sao_Paulo'=>'圣保罗(UTC-3)','Pacific/Auckland'=>'奥克兰(UTC+12)','UTC'=>'UTC');
 
-function load_json($file, $default = array()) {
-    if (!file_exists($file)) return $default;
-    $fp = fopen($file, 'r');
-    if (!$fp) return $default;
-    if (!flock($fp, LOCK_SH)) { fclose($fp); return $default; }
-    $raw = stream_get_contents($fp);
-    flock($fp, LOCK_UN); fclose($fp);
-    if ($raw === false || $raw === '') return $default;
-    $d = json_decode($raw, true);
-    return is_array($d) ? $d : $default;
-}
-function save_json($file, $data) {
-    $dir = dirname($file);
-    if (!file_exists($dir)) @mkdir($dir, 0755, true);
-    $fp = fopen($file, 'c+');
-    if (!$fp) return;
-    if (!flock($fp, LOCK_EX)) { fclose($fp); return; }
-    ftruncate($fp, 0); rewind($fp);
-    fwrite($fp, json_encode($data, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE));
-    fflush($fp); flock($fp, LOCK_UN); fclose($fp);
-}
-function atomic_json_update($file, $default, $callback) {
-    $dir = dirname($file);
-    if (!file_exists($dir)) @mkdir($dir, 0755, true);
-    $fp = fopen($file, 'c+');
-    if (!$fp) return false;
-    if (!flock($fp, LOCK_EX)) { fclose($fp); return false; }
-    $raw = stream_get_contents($fp);
-    $data = $default;
-    if ($raw !== false && $raw !== '') {
-        $decoded = json_decode($raw, true);
-        if (is_array($decoded)) $data = $decoded;
-    }
-    $shouldSave = $callback($data);
-    if ($shouldSave) {
-        ftruncate($fp, 0); rewind($fp);
-        fwrite($fp, json_encode($data, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE));
-        fflush($fp);
-    }
-    flock($fp, LOCK_UN); fclose($fp);
-    return $shouldSave;
-}
+require_once __DIR__ . '/api/_lock.php';
 function load_text($file) { return file_exists($file) ? file_get_contents($file) : ''; }
 function save_text($file, $data) { file_put_contents($file, $data, LOCK_EX); }
 
 session_start();
-$admin_cfg = load_json(ADMIN_FILE, array('admin'=>password_hash('admin123',PASSWORD_DEFAULT),'timezone'=>'Asia/Shanghai','show_blocked'=>1,'show_whitelist'=>0,'show_blacklist'=>0,'show_strategy'=>0,'max_requests'=>20,'window_minutes'=>1,'log_retention'=>30,'geo_filter_enabled'=>0,'geo_allow_countries'=>'','heartbeat_timeout'=>360));
+$admin_cfg = load_json(ADMIN_FILE, array('admin'=>password_hash('admin123',PASSWORD_DEFAULT),'timezone'=>'Asia/Shanghai','show_blocked'=>1,'show_whitelist'=>0,'show_blacklist'=>0,'show_strategy'=>0,'show_hostname'=>0,'max_requests'=>20,'window_minutes'=>1,'log_retention'=>30,'geo_filter_enabled'=>0,'geo_allow_countries'=>'','heartbeat_timeout'=>360));
 $tz = isset($admin_cfg['timezone']) ? $admin_cfg['timezone'] : 'Asia/Shanghai';
 date_default_timezone_set($tz);
 $hb_timeout = isset($admin_cfg['heartbeat_timeout']) ? (int)$admin_cfg['heartbeat_timeout'] : 360;
@@ -111,6 +70,7 @@ if ($logged_in && $method === 'POST' && ($_POST['csrf']??'') === $csrf) {
             $admin_cfg['show_whitelist'] = isset($_POST['show_whitelist'])?1:0;
             $admin_cfg['show_blacklist'] = isset($_POST['show_blacklist'])?1:0;
             $admin_cfg['show_strategy'] = isset($_POST['show_strategy'])?1:0;
+            $admin_cfg['show_hostname'] = isset($_POST['show_hostname'])?1:0;
             $admin_cfg['max_requests'] = max(1, intval($_POST['max_requests']??20));
             $admin_cfg['window_minutes'] = max(1, intval($_POST['window_minutes']??1));
             $admin_cfg['log_retention'] = max(0, intval($_POST['log_retention']??30));
@@ -247,7 +207,8 @@ input[type=text],input[type=password],input[type=number],select{width:100%;paddi
 <label style="font-size:13px;display:block;margin-bottom:4px;cursor:pointer"><input type="checkbox" name="show_blocked" value="1" <?=($admin_cfg['show_blocked']??1)?'checked':''?>> 自动封禁IP</label>
 <label style="font-size:13px;display:block;margin-bottom:4px;cursor:pointer"><input type="checkbox" name="show_whitelist" value="1" <?=($admin_cfg['show_whitelist']??0)?'checked':''?>> 白名单</label>
 <label style="font-size:13px;display:block;margin-bottom:4px;cursor:pointer"><input type="checkbox" name="show_blacklist" value="1" <?=($admin_cfg['show_blacklist']??0)?'checked':''?>> 黑名单</label>
-<label style="font-size:13px;cursor:pointer"><input type="checkbox" name="show_strategy" value="1" <?=($admin_cfg['show_strategy']??0)?'checked':''?>> 封禁策略</label>
+<label style="font-size:13px;display:block;margin-bottom:4px;cursor:pointer"><input type="checkbox" name="show_strategy" value="1" <?=($admin_cfg['show_strategy']??0)?'checked':''?>> 封禁策略</label>
+<label style="font-size:13px;cursor:pointer"><input type="checkbox" name="show_hostname" value="1" <?=($admin_cfg['show_hostname']??0)?'checked':''?>> 服务器地址（用于状态页显示地区）</label>
 </div>
 <div style="margin-top:8px"><label style="font-size:12px;color:#aaa">当前时间：<span style="color:#4caf50;font-weight:bold" id="sysTime"><?=date('Y-m-d H:i:s')?></span></label></div>
 <div style="margin-top:16px"><input type="hidden" name="action" value="save_config"><button type="submit" class="btn btn-primary">保存配置</button></div></div>
@@ -267,14 +228,14 @@ input[type=text],input[type=password],input[type=number],select{width:100%;paddi
 var geoCache={},blockedData={};
 <?php foreach ($data['servers'] as $i => $srv): ?>blockedData[<?=$i?>]=<?=json_encode($srv['blocked_ips']??[])?>;<?php endforeach; ?>
 function copyKey(btn){var key=btn.getAttribute('data-key')||'';if(navigator.clipboard&&navigator.clipboard.writeText){navigator.clipboard.writeText(key).then(function(){btn.textContent='已复制';btn.classList.add('copied');setTimeout(function(){btn.textContent='复制';btn.classList.remove('copied')},2000)}).catch(function(){prompt('手动复制:',key)})}else{var ta=document.createElement('textarea');ta.value=key;ta.style.position='fixed';ta.style.opacity='0';document.body.appendChild(ta);ta.focus();ta.select();try{document.execCommand('copy');btn.textContent='已复制';btn.classList.add('copied')}catch(e){}document.body.removeChild(ta);setTimeout(function(){btn.textContent='复制';btn.classList.remove('copied')},2000)}}
-function esc(t){var e=document.createElement('div');e.textContent=t;return e.innerHTML}
+function esc(t){return String(t).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&#39;')}
 function fmtTime(d){return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0')+' '+String(d.getHours()).padStart(2,'0')+':'+String(d.getMinutes()).padStart(2,'0')+':'+String(d.getSeconds()).padStart(2,'0')}
 function getAgo(s){if(s<0)return'';if(s<60)return s+'s 前';if(s<3600)return Math.floor(s/60)+'m 前';if(s<86400)return Math.floor(s/3600)+'h 前';return Math.floor(s/86400)+'d 前'}
 function showBlocked(idx){var blk=blockedData[idx]||[];document.getElementById('blkTitle').textContent='封禁IP列表 ('+blk.length+')';var h='';if(!blk.length)h='<div style="color:#888;padding:12px">暂无封禁</div>';else blk.forEach(function(ip){h+='<div class="modal-ip" onclick="lookupGeo(this,\''+esc(ip)+'\')">'+esc(ip)+'<span class="modal-geo"></span></div>'});document.getElementById('blkList').innerHTML=h;document.getElementById('blkModal').classList.add('show')}
 function closeModal(){document.getElementById('blkModal').classList.remove('show')}
-function lookupGeo(el,ip){var span;if(ip){span=el.querySelector('.modal-geo')}else{span=el.parentElement?el.parentElement.querySelector('.modal-geo'):null;ip=el.textContent.trim()}if(!span)return;var pure=ip.replace(/:.*/,'').split('<')[0].trim();if(geoCache[pure]){span.textContent=' - '+geoCache[pure];return}span.textContent=' - 查询中...';fetch('/api/geo.php?ip='+encodeURIComponent(pure)).then(function(r){return r.json()}).then(function(g){var t=g.location||'未知';span.textContent=' - '+t;geoCache[pure]=t}).catch(function(){span.textContent=''})}
-function loadGeo(){var cells=document.querySelectorAll('#srvTbody .geo-cell');cells.forEach(function(cell){var ip=cell.getAttribute('data-ip')||'',m=ip.match(/^([\d.]+)/);if(m)ip=m[1];if(!ip){cell.textContent='-';return}if(geoCache[ip]){cell.textContent=geoCache[ip];return}cell.textContent='...';fetch('/api/geo.php?ip='+encodeURIComponent(ip)).then(function(r){return r.json()}).then(function(g){var t=g.location||'未知';cell.textContent=t;geoCache[ip]=t}).catch(function(){cell.textContent='-'})})}
-function refreshStatus(){fetch('/api/status.php').then(function(r){if(!r.ok)throw new Error('HTTP '+r.status);return r.json()}).then(doRender).catch(function(){})}
+function lookupGeo(el,ip){var span;if(ip){span=el.querySelector('.modal-geo')}else{span=el.parentElement?el.parentElement.querySelector('.modal-geo'):null;ip=el.textContent.trim()}if(!span)return;var pure=ip.replace(/:.*/,'').split('<')[0].trim();if(geoCache[pure]){span.textContent=' - '+geoCache[pure];return}span.textContent=' - 查询中...';fetch('api/geo.php?ip='+encodeURIComponent(pure)).then(function(r){return r.json()}).then(function(g){var t=g.location||'未知';span.textContent=' - '+t;geoCache[pure]=t}).catch(function(){span.textContent=''})}
+function loadGeo(){var cells=document.querySelectorAll('#srvTbody .geo-cell');cells.forEach(function(cell){var ip=cell.getAttribute('data-ip')||'',m=ip.match(/^([\d.]+)/);if(m)ip=m[1];if(!ip){cell.textContent='-';return}if(geoCache[ip]){cell.textContent=geoCache[ip];return}cell.textContent='...';fetch('api/geo.php?ip='+encodeURIComponent(ip)).then(function(r){return r.json()}).then(function(g){var t=g.location||'未知';cell.textContent=t;geoCache[ip]=t}).catch(function(){cell.textContent='-'})})}
+function refreshStatus(){fetch('api/status.php').then(function(r){if(!r.ok)throw new Error('HTTP '+r.status);return r.json()}).then(doRender).catch(function(){})}
 function doRender(data){
     document.getElementById('statTotal').textContent = data.total || 0;
     document.getElementById('statOnline').textContent = data.online || 0;

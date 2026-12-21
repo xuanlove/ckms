@@ -8,6 +8,10 @@
 
 #include "types.h"
 
+#ifndef CKMS_VERSION
+#define CKMS_VERSION "ckms-1.0"
+#endif
+
 #define CKMS_DEFAULT_MAX_REQUESTS 20
 #define CKMS_DEFAULT_BAN_MINUTES  60
 #define CKMS_DEFAULT_HEARTBEAT_INTERVAL 60

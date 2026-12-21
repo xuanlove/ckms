@@ -57,6 +57,12 @@ REAL_A_NAME=$(A_PREFIX)$(A_NAME)
 # can be either 'openssl', 'polarssl' or anything other for internal impl
 CRYPTO ?= internal
 
+# CKMS: build with threads by default. The Anti-CC rate limiter, auto-ban list
+# and remote management (heartbeat/config sync) keep their state in process
+# memory, which is lost in fork-per-connection mode. Threads are required for
+# these features to work. Use THREADS=0 only if your platform has no pthreads.
+THREADS ?= 1
+
 # use DNS_PARSER=internal if your OS doesn't supply the DNS parser routines
 DNS_PARSER ?= OS
 

@@ -10,6 +10,11 @@ if (!$api_key) { http_response_code(401); die(json_encode(array('error' => 'miss
 
 require_once __DIR__ . '/_lock.php';
 
+/* Verify the optional request signature (HMAC-SHA256 + timestamp freshness) */
+$sig = ckms_verify_signature($api_key, $headers);
+if ($sig === -1) { http_response_code(401); die(json_encode(array('error' => 'stale timestamp'))); }
+if ($sig === 0) { http_response_code(403); die(json_encode(array('error' => 'invalid signature'))); }
+
 $raw_input = file_get_contents('php://input');
 $input = $raw_input !== false ? json_decode($raw_input, true) : array();
 if (!is_array($input)) $input = array();
@@ -22,9 +27,12 @@ atomic_json_update($data_file, array('servers' => array()), function(&$data) use
         if (!isset($srv['api_key'])) continue;
         if ($srv['api_key'] === $api_key) {
             $srv['last_heartbeat'] = time();
-            $srv['version'] = isset($input['version']) ? $input['version'] : '';
-            $srv['hostname'] = isset($input['listen_addr']) ? $input['listen_addr'] : '';
-            $srv['blocked_ips'] = isset($input['blocked_ips']) && is_array($input['blocked_ips']) ? $input['blocked_ips'] : array();
+            /* Only update fields that are present in the heartbeat payload.
+             * A payload without a field must not wipe the stored value. */
+            if (isset($input['version']) && is_string($input['version'])) $srv['version'] = $input['version'];
+            if (isset($input['listen_addr']) && is_string($input['listen_addr'])) $srv['hostname'] = $input['listen_addr'];
+            if (isset($input['blocked_ips']) && is_array($input['blocked_ips'])) $srv['blocked_ips'] = $input['blocked_ips'];
+            if (!isset($srv['blocked_ips']) || !is_array($srv['blocked_ips'])) $srv['blocked_ips'] = array();
             $found = true;
             break;
         }

@@ -8,20 +8,18 @@ if (!$api_key) { http_response_code(401); die(json_encode(array('error' => 'miss
 
 require_once __DIR__ . '/_lock.php';
 
+/* Verify the optional request signature (HMAC-SHA256 + timestamp freshness) */
+$sig = ckms_verify_signature($api_key, $headers);
+if ($sig === -1) { http_response_code(401); die(json_encode(array('error' => 'stale timestamp'))); }
+if ($sig === 0) { http_response_code(403); die(json_encode(array('error' => 'invalid signature'))); }
+
 $data_file = __DIR__ . '/../data/servers.json';
 $found = false;
 
-atomic_json_update($data_file, array('servers' => array()), function(&$data) use ($api_key, $headers, &$found) {
+atomic_json_update($data_file, array('servers' => array()), function(&$data) use ($api_key, &$found) {
     foreach ($data['servers'] as &$srv) {
         if (!isset($srv['api_key'])) continue;
         if ($srv['api_key'] === $api_key) {
-            $nonce = isset($headers['x-nonce']) ? $headers['x-nonce'] : '';
-            $timestamp = isset($headers['x-timestamp']) ? $headers['x-timestamp'] : '';
-            $client_sig = isset($headers['x-signature']) ? $headers['x-signature'] : '';
-            if ($nonce && $timestamp && $client_sig) {
-                $expected = hash_hmac('sha256', parse_url($_SERVER['REQUEST_URI'], PHP_URL_PATH) . '|' . $nonce . '|' . $timestamp, $api_key);
-                if (!hash_equals($expected, $client_sig)) return false;
-            }
             $srv['last_heartbeat'] = time();
             $found = true;
             break;
@@ -45,4 +43,4 @@ echo json_encode(array(
     'log_retention_days' => isset($adm_cfg['log_retention']) ? (int)$adm_cfg['log_retention'] : 30,
     'geo_filter_enabled' => isset($adm_cfg['geo_filter_enabled']) ? (int)$adm_cfg['geo_filter_enabled'] : 0,
     'geo_allow_countries' => isset($adm_cfg['geo_allow_countries']) ? $adm_cfg['geo_allow_countries'] : '',
-));
+), JSON_UNESCAPED_UNICODE);

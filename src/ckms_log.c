@@ -141,7 +141,11 @@ static void log_cleanup_old()
 	struct dirent* entry;
 	struct stat st;
 	while ((entry = readdir(dir)) != NULL) {
+		size_t nlen;
 		if (entry->d_name[0] == '.') continue;
+		/* Only remove our own log files (*.log), never other data */
+		nlen = strlen(entry->d_name);
+		if (nlen < 5 || strcmp(entry->d_name + nlen - 4, ".log") != 0) continue;
 		char fullpath[1024];
 		vlmcsd_snprintf(fullpath, sizeof(fullpath), "%s/%s", log_dir, entry->d_name);
 		if (stat(fullpath, &st) == 0 && S_ISREG(st.st_mode)) {
@@ -160,14 +164,14 @@ static void open_log_file()
 #ifdef _WIN32
 		struct tm tm_buf;
 		localtime_s(&tm_buf, &now);
-		today = tm_buf.tm_mday;
+		today = (tm_buf.tm_year + 1900) * 1000 + tm_buf.tm_yday;
 #elif defined(_POSIX_REENTRANT_FUNCTIONS) || defined(__linux__)
 		struct tm tm_buf;
 		localtime_r(&now, &tm_buf);
-		today = tm_buf.tm_mday;
+		today = (tm_buf.tm_year + 1900) * 1000 + tm_buf.tm_yday;
 #else
 		struct tm* tm_ptr = localtime(&now);
-		today = tm_ptr ? tm_ptr->tm_mday : -1;
+		today = tm_ptr ? (tm_ptr->tm_year + 1900) * 1000 + tm_ptr->tm_yday : -1;
 #endif
 	}
 

@@ -1,8 +1,19 @@
 <?php
 /**
  * CKMS API - Server Status (public, no auth)
+ *
+ * Anonymous callers only receive the data the admin enabled on the public
+ * status page (show_blocked / show_hostname / show_whitelist / ...).
+ * A logged-in admin session (same origin) receives the full data set.
  */
 define('DATA_DIR', __DIR__ . '/../data');
+
+$is_admin = false;
+if (session_status() === PHP_SESSION_NONE) {
+    if (PHP_VERSION_ID >= 70000) @session_start(array('read_and_close' => true));
+    else @session_start();
+}
+if (!empty($_SESSION['admin_logged_in'])) $is_admin = true;
 
 $admin_cfg = array();
 if (file_exists(DATA_DIR . '/admin.json')) {
@@ -12,6 +23,9 @@ if (file_exists(DATA_DIR . '/admin.json')) {
 $tz = isset($admin_cfg['timezone']) ? $admin_cfg['timezone'] : 'Asia/Shanghai';
 $hb_timeout = isset($admin_cfg['heartbeat_timeout']) ? (int)$admin_cfg['heartbeat_timeout'] : 360;
 date_default_timezone_set($tz);
+
+$show_blocked = isset($admin_cfg['show_blocked']) ? (int)$admin_cfg['show_blocked'] : 1;
+$show_hostname = isset($admin_cfg['show_hostname']) ? (int)$admin_cfg['show_hostname'] : 0;
 
 $servers = array('servers' => array());
 if (file_exists(DATA_DIR . '/servers.json')) {
@@ -28,21 +42,24 @@ $result = array('now' => date('Y-m-d H:i:s'), 'servers' => array(), 'total' => 0
 foreach ((isset($servers['servers']) ? $servers['servers'] : array()) as $srv) {
     $online = (isset($srv['last_heartbeat']) && $srv['last_heartbeat'] > 0 && ($now - $srv['last_heartbeat']) <= $hb_timeout);
     $ago = isset($srv['last_heartbeat']) ? ($now - $srv['last_heartbeat']) : -1;
+    $can_see_blocked = ($is_admin || $show_blocked);
+    $can_see_hostname = ($is_admin || $show_hostname);
+    $blocked = (isset($srv['blocked_ips']) && is_array($srv['blocked_ips'])) ? $srv['blocked_ips'] : array();
     $result['servers'][] = array(
         'name' => isset($srv['name']) ? $srv['name'] : 'Unnamed',
         'version' => isset($srv['version']) ? $srv['version'] : '',
         'online' => $online,
         'last_heartbeat' => (isset($srv['last_heartbeat']) && $srv['last_heartbeat']) ? date('Y-m-d H:i:s', $srv['last_heartbeat']) : '',
         'ago' => $ago,
-        'hostname' => isset($srv['hostname']) ? $srv['hostname'] : '',
-        'blocked_count' => isset($srv['blocked_ips']) && is_array($srv['blocked_ips']) ? count($srv['blocked_ips']) : 0,
-        'blocked_ips' => (isset($srv['blocked_ips']) && is_array($srv['blocked_ips'])) ? $srv['blocked_ips'] : array(),
+        'hostname' => $can_see_hostname && isset($srv['hostname']) ? $srv['hostname'] : '',
+        'blocked_count' => $can_see_blocked ? count($blocked) : 0,
+        'blocked_ips' => $can_see_blocked ? $blocked : array(),
     );
 }
 $result['total'] = count($result['servers']);
 foreach ($result['servers'] as $s) { if ($s['online']) $result['online']++; else $result['offline']++; }
 
-$result['show_blocked'] = isset($admin_cfg['show_blocked']) ? (int)$admin_cfg['show_blocked'] : 1;
+$result['show_blocked'] = $show_blocked;
 $result['show_whitelist'] = isset($admin_cfg['show_whitelist']) ? (int)$admin_cfg['show_whitelist'] : 0;
 $result['show_blacklist'] = isset($admin_cfg['show_blacklist']) ? (int)$admin_cfg['show_blacklist'] : 0;
 $result['show_strategy'] = isset($admin_cfg['show_strategy']) ? (int)$admin_cfg['show_strategy'] : 0;

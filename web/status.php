@@ -48,7 +48,7 @@ function getAgo(s) {
     if (s < 86400) return Math.floor(s/3600) + "h 前";
     return Math.floor(s/86400) + "d 前";
 }
-function esc(t) { var e = document.createElement("div"); e.textContent = t; return e.innerHTML; }
+function esc(t) { return String(t).replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;").replace(/'/g,"&#39;"); }
 
 function loadGeo() {
     var cells = document.querySelectorAll(".geo-cell");
@@ -58,7 +58,7 @@ function loadGeo() {
         if (!ip) { cell.textContent = "-"; return; }
         if (geoCache[ip]) { cell.textContent = geoCache[ip]; return; }
         cell.textContent = "...";
-        fetch("/api/geo.php?ip=" + encodeURIComponent(ip)).then(function(r){return r.json()}).then(function(g) {
+        fetch("api/geo.php?ip=" + encodeURIComponent(ip)).then(function(r){return r.json()}).then(function(g) {
             var t = g.location || "未知";
             cell.textContent = t; geoCache[ip] = t;
         }).catch(function() { cell.textContent = "-"; });
@@ -91,14 +91,14 @@ function lookupGeoIP(el) {
     var pure = ip.replace(/:.*/, "");
     if (geoCache[pure]) { span.textContent = geoCache[pure]; return; }
     span.textContent = "查询中...";
-    fetch("/api/geo.php?ip=" + encodeURIComponent(pure)).then(function(r){return r.json()}).then(function(g) {
+    fetch("api/geo.php?ip=" + encodeURIComponent(pure)).then(function(r){return r.json()}).then(function(g) {
         var t = g.location || "未知";
         span.textContent = t; geoCache[pure] = t;
     }).catch(function() { span.textContent = ""; });
 }
 
 function fetchStatus() {
-    fetch("/api/status.php").then(function(r) {
+    fetch("api/status.php").then(function(r) {
         if (!r.ok) throw new Error("HTTP " + r.status);
         return r.json();
     }).then(renderStatus).catch(function() {
@@ -165,7 +165,7 @@ function submitApply() {
     msg.className = "modal-msg"; msg.textContent = "";
     if (!ip || !remark) { msg.textContent = "IP 和备注不能为空"; msg.className = "modal-msg err"; return; }
     if (email && email.indexOf("@") < 0) { msg.textContent = "邮箱格式不正确"; msg.className = "modal-msg err"; return; }
-    fetch("/api/apply.php", {
+    fetch("api/apply.php", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ ip: ip, remark: remark, email: email })

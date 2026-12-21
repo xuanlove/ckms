@@ -49,6 +49,7 @@
 #include "ckms_acl.h"
 #include "ckms_log.h"
 #include "helpers.h"
+#include "crypto.h"
 
 #ifndef _WIN32
 typedef int ckms_sock_t;
@@ -184,6 +185,68 @@ static void conn_close(HttpConn* conn)
 	}
 }
 
+/* ---- CKMS request signing (HMAC-SHA256) ----
+ * vlmcsd's Sha256Hmac() is hardwired to 16-byte keys (KMS protocol) and cannot
+ * be used here because API keys are 32 ASCII characters. We build a standard
+ * HMAC-SHA256 from the one-shot Sha256() primitive instead, so that the result
+ * matches PHP's hash_hmac('sha256', "path|nonce|timestamp", $api_key). */
+
+static void ckms_bytes_to_hex(const BYTE* in, int len, char* out)
+{
+	static const char hex[] = "0123456789abcdef";
+	int i;
+	for (i = 0; i < len; i++) {
+		out[i * 2] = hex[(in[i] >> 4) & 0xF];
+		out[i * 2 + 1] = hex[in[i] & 0xF];
+	}
+	out[len * 2] = 0;
+}
+
+static void ckms_hmac_sha256_hex(const char* key, const char* msg, char* hex_out)
+{
+	BYTE kblock[64];
+	BYTE inner_hash[32];
+	BYTE inner_in[64 + 1024];
+	BYTE outer_in[64 + 32];
+	BYTE hmac[32];
+	size_t klen = strlen(key);
+	size_t mlen = strlen(msg);
+	int i;
+
+	memset(kblock, 0, sizeof(kblock));
+	if (klen > 64) {
+		Sha256((BYTE*)key, (DWORD)klen, kblock);
+	} else {
+		memcpy(kblock, key, klen);
+	}
+	if (mlen > 1024) mlen = 1024;
+
+	for (i = 0; i < 64; i++) inner_in[i] = (BYTE)(kblock[i] ^ 0x36);
+	memcpy(inner_in + 64, msg, mlen);
+	Sha256(inner_in, (DWORD)(64 + mlen), inner_hash);
+
+	for (i = 0; i < 64; i++) outer_in[i] = (BYTE)(kblock[i] ^ 0x5c);
+	memcpy(outer_in + 64, inner_hash, 32);
+	Sha256(outer_in, 64 + 32, hmac);
+
+	ckms_bytes_to_hex(hmac, 32, hex_out);
+}
+
+static void ckms_make_nonce(char* buf, size_t size)
+{
+	unsigned long a = (unsigned long)time(NULL);
+	unsigned long b = (unsigned long)rand();
+	unsigned long c;
+#ifdef _WIN32
+	c = (unsigned long)GetCurrentProcessId();
+#else
+	c = (unsigned long)getpid();
+#endif
+	a ^= c * 2654435761UL;
+	b ^= (a >> 7) * 40503UL;
+	vlmcsd_snprintf(buf, size, "%08lx%08lx", a & 0xFFFFFFFFUL, b & 0xFFFFFFFFUL);
+}
+
 static int http_do(const char* method, const char* url_path, const char* body, char* resp, int resp_size)
 {
 	const char* api_url = ckms_config_get_remote_url();
@@ -197,20 +260,19 @@ static int http_do(const char* method, const char* url_path, const char* body, c
 	else if (strncmp(p, "http://", 7) == 0) p += 7;
 
 	const char* slash = strchr(p, '/');
+	/* url_path is always relative (e.g. "heartbeat.php"); strip any leading
+	 * slashes so the base path from RemoteUrl is preserved:
+	 *   http://host/ckms/web/api/ + heartbeat.php
+	 *     -> /ckms/web/api/heartbeat.php */
+	while (url_path && *url_path == '/') url_path++;
 	if (slash) {
 		int hl = (int)(slash - p);
 		if (hl > 255) hl = 255;
 		memcpy(host, p, hl); host[hl] = 0;
-		/* Combine base path with url_path, avoiding double slashes */
-		if (url_path && url_path[0] == '/') {
-			/* url_path is absolute: use it as-is */
-			vlmcsd_snprintf(path, sizeof(path), "%s", url_path);
-		} else {
-			/* Remove trailing / from base path if present */
-			int slen = (int)strlen(slash);
-			while (slen > 0 && slash[slen-1] == '/') slen--;
-			vlmcsd_snprintf(path, sizeof(path), "%.*s/%s", slen, slash, url_path ? url_path : "");
-		}
+		/* Remove trailing / from base path if present */
+		int slen = (int)strlen(slash);
+		while (slen > 0 && slash[slen-1] == '/') slen--;
+		vlmcsd_snprintf(path, sizeof(path), "%.*s/%s", slen, slash, url_path ? url_path : "");
 	} else {
 		vlmcsd_snprintf(host, sizeof(host), "%s", p);
 		vlmcsd_snprintf(path, sizeof(path), "/%s", url_path ? url_path : "");
@@ -256,6 +318,19 @@ static int http_do(const char* method, const char* url_path, const char* body, c
 #endif
 
 	const char* api_key = ckms_config_get_remote_api_key();
+
+	/* Sign the request: HMAC-SHA256("path|nonce|timestamp", api_key).
+	 * The server (web/api PHP endpoints) verifies the signature and rejects
+	 * stale timestamps, which prevents replay attacks. */
+	char nonce[33], timestamp_str[24], signature[65];
+	{
+		char sig_input[1280];
+		ckms_make_nonce(nonce, sizeof(nonce));
+		vlmcsd_snprintf(timestamp_str, sizeof(timestamp_str), "%ld", (long)time(NULL));
+		vlmcsd_snprintf(sig_input, sizeof(sig_input), "%s|%s|%s", path, nonce, timestamp_str);
+		ckms_hmac_sha256_hex(api_key ? api_key : "", sig_input, signature);
+	}
+
 #define HTTP_BUF_SIZE 32768
 	char* request = (char*)vlmcsd_malloc(HTTP_BUF_SIZE);
 	if (!request) { conn_close(&conn); return -1; }
@@ -266,20 +341,26 @@ static int http_do(const char* method, const char* url_path, const char* body, c
 			"%s %s HTTP/1.0\r\n"
 			"Host: %s\r\n"
 			"X-Api-Key: %s\r\n"
+			"X-Nonce: %s\r\n"
+			"X-Timestamp: %s\r\n"
+			"X-Signature: %s\r\n"
 			"Content-Type: application/json\r\n"
 			"Content-Length: %d\r\n"
 			"Connection: close\r\n"
 			"\r\n"
 			"%s",
-			method, path, host, api_key, (int)strlen(body), body);
+			method, path, host, api_key, nonce, timestamp_str, signature, (int)strlen(body), body);
 	} else {
 		req_len = vlmcsd_snprintf(request, HTTP_BUF_SIZE,
 			"%s %s HTTP/1.0\r\n"
 			"Host: %s\r\n"
 			"X-Api-Key: %s\r\n"
+			"X-Nonce: %s\r\n"
+			"X-Timestamp: %s\r\n"
+			"X-Signature: %s\r\n"
 			"Connection: close\r\n"
 			"\r\n",
-			method, path, host, api_key);
+			method, path, host, api_key, nonce, timestamp_str, signature);
 	}
 
 	if (conn_send(&conn, request, req_len) != req_len) {
@@ -528,10 +609,10 @@ static void send_heartbeat()
 	char* body = (char*)vlmcsd_malloc(32768);
 	if (!body) { free(ccbl_escaped); return; }
 	vlmcsd_snprintf(body, 32768,
-		"{\"version\":\"ckms-1.0\",\"listen_addr\":\"%s\",\"blocked_ips\":%s}",
+		"{\"version\":\"" CKMS_VERSION "\",\"listen_addr\":\"%s\",\"blocked_ips\":%s}",
 		my_addr, ccbl_escaped);
 
-	http_do("POST", "/api/heartbeat.php", body, NULL, 0);
+	http_do("POST", "heartbeat.php", body, NULL, 0);
 	free(ccbl_escaped);
 	free(body);
 }
@@ -556,9 +637,71 @@ static int json_get_string(const char* json, const char* key, char* buf, int buf
 				case 'n': buf[i++] = '\n'; break;
 				case 'r': buf[i++] = '\r'; break;
 				case 't': buf[i++] = '\t'; break;
+				case 'b': buf[i++] = '\b'; break;
+				case 'f': buf[i++] = '\f'; break;
 				case '\\': buf[i++] = '\\'; break;
 				case '\"': buf[i++] = '\"'; break;
 				case '/':  buf[i++] = '/'; break;
+				case 'u': {
+					/* \uXXXX -> UTF-8 (surrogate pairs supported).
+					 * PHP's json_encode escapes non-ASCII characters
+					 * as \uXXXX unless JSON_UNESCAPED_UNICODE is used. */
+					unsigned cp = 0;
+					int k, ok = 1;
+					for (k = 0; k < 4; k++) {
+						char h = p[1 + k];
+						int v;
+						if (h >= '0' && h <= '9') v = h - '0';
+						else if (h >= 'a' && h <= 'f') v = h - 'a' + 10;
+						else if (h >= 'A' && h <= 'F') v = h - 'A' + 10;
+						else { ok = 0; break; }
+						cp = (cp << 4) | (unsigned)v;
+					}
+					if (ok) {
+						p += 4; /* loop p++ moves past the last hex digit */
+						if (cp >= 0xD800 && cp <= 0xDBFF && p[1] == '\\' && p[2] == 'u') {
+							unsigned lo = 0;
+							int k2, ok2 = 1;
+							for (k2 = 0; k2 < 4; k2++) {
+								char h = p[3 + k2];
+								int v;
+								if (h >= '0' && h <= '9') v = h - '0';
+								else if (h >= 'a' && h <= 'f') v = h - 'a' + 10;
+								else if (h >= 'A' && h <= 'F') v = h - 'A' + 10;
+								else { ok2 = 0; break; }
+								lo = (lo << 4) | (unsigned)v;
+							}
+							if (ok2 && lo >= 0xDC00 && lo <= 0xDFFF) {
+								cp = 0x10000 + ((cp - 0xD800) << 10) + (lo - 0xDC00);
+								p += 6; /* skip the low surrogate escape */
+							}
+						}
+						if (cp < 0x80) {
+							if (i < bufsize - 1) buf[i++] = (char)cp;
+						} else if (cp < 0x800) {
+							if (i < bufsize - 2) {
+								buf[i++] = (char)(0xC0 | (cp >> 6));
+								buf[i++] = (char)(0x80 | (cp & 0x3F));
+							}
+						} else if (cp < 0x10000) {
+							if (i < bufsize - 3) {
+								buf[i++] = (char)(0xE0 | (cp >> 12));
+								buf[i++] = (char)(0x80 | ((cp >> 6) & 0x3F));
+								buf[i++] = (char)(0x80 | (cp & 0x3F));
+							}
+						} else {
+							if (i < bufsize - 4) {
+								buf[i++] = (char)(0xF0 | (cp >> 18));
+								buf[i++] = (char)(0x80 | ((cp >> 12) & 0x3F));
+								buf[i++] = (char)(0x80 | ((cp >> 6) & 0x3F));
+								buf[i++] = (char)(0x80 | (cp & 0x3F));
+							}
+						}
+					} else {
+						buf[i++] = 'u';
+					}
+					break;
+				}
 				default: buf[i++] = *p; break;
 			}
 		} else {
@@ -586,21 +729,23 @@ static int json_get_int(const char* json, const char* key, int default_val)
 static void sync_config()
 {
 	char resp[65536];
-	if (http_do("GET", "/api/config.php", NULL, resp, sizeof(resp)) != 0) {
+	if (http_do("GET", "config.php", NULL, resp, sizeof(resp)) != 0) {
 		g_last_sync = time(NULL);
 		return;
 	}
 
-	char wl[65536], bl[65536];
+	char wl[65536] = "", bl[65536] = "";
 	int wl_len = json_get_string(resp, "whitelist", wl, sizeof(wl));
 	int bl_len = json_get_string(resp, "blacklist", bl, sizeof(bl));
 
-	if (wl_len > 0) {
+	/* Apply the lists whenever the key is present in the response. An empty
+	 * list from the web panel must clear the local list as well. */
+	if (strstr(resp, "\"whitelist\"")) {
 		ckms_acl_set_remote_whitelist(wl);
 		FILE* f = fopen("whitelist.txt", "w");
 		if (f) { fwrite(wl, 1, wl_len, f); fclose(f); }
 	}
-	if (bl_len > 0) {
+	if (strstr(resp, "\"blacklist\"")) {
 		ckms_acl_set_remote_blacklist(bl);
 		FILE* f = fopen("blacklist.txt", "w");
 		if (f) { fwrite(bl, 1, bl_len, f); fclose(f); }
@@ -624,7 +769,8 @@ static void sync_config()
 	}
 
 	ckms_log_generic("Remote config synced: wl=%d bl=%d max=%d/%dm log=%dd geo=%d", wl_len, bl_len,
-		g_ckms_config.max_requests, g_ckms_config.window_minutes);
+		g_ckms_config.max_requests, g_ckms_config.window_minutes,
+		g_ckms_config.log_retention_days, (int)g_ckms_config.geo_filter_enabled);
 	g_last_sync = time(NULL);
 }
 
@@ -676,7 +822,7 @@ void ckms_remote_start()
 #endif
 #else
 	g_remote_running = 1;
-	ckms_log_generic("Remote mode enabled (no threading)");
+	ckms_log_generic("WARNING: built without THREADS=1; remote management only reports on incoming KMS connections. Rebuild with THREADS=1 (default) for reliable heartbeats and config sync.");
 #endif
 }
 
