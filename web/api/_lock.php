@@ -86,6 +86,9 @@ function atomic_json_write($file, $data)
 /**
  * Atomic read-modify-write: holds EX lock for the entire cycle.
  * $callback receives &$data, modifies it, returns true to save.
+ * Uses temp-file + rename for crash safety. If the main file is
+ * corrupted, automatically recovers from .bak backup before running
+ * the callback.
  */
 function atomic_json_update($file, $default, $callback)
 {
