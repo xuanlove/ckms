@@ -23,6 +23,7 @@
 #include <fcntl.h>
 #include <errno.h>
 #include <netinet/in.h>
+#include <arpa/inet.h>
 #include <sys/types.h>
 
 #if HAVE_GETIFADDR
@@ -48,6 +49,7 @@
 #include "ckms_acl.h"
 #include "ckms_log.h"
 #include "ckms_remote.h"
+#include "ckms_dns.h"
 
 #ifndef _WIN32
 typedef ssize_t(*sendrecv_t)(int, void*, size_t, int);
@@ -121,6 +123,42 @@ static int_fast8_t getSocketList(struct addrinfo **saList, const char *const add
 	hints.ai_socktype = SOCK_STREAM;
 	hints.ai_protocol = IPPROTO_TCP;
 	hints.ai_flags = flags;
+
+#ifndef _WIN32
+	/* Resolve IPv4 hostnames ourselves to avoid getaddrinfo()/NSS dlopen
+	 * in statically linked binaries (which would load a second, shared libc). */
+	if (AddressFamily != AF_INET6 && !(flags & AI_NUMERICHOST) && !strchr(szHost, ':'))
+	{
+		int portNum = (szPort && *szPort) ? atoi(szPort) : 0;
+		uint32_t ipAddr = 0;
+		if (portNum > 0 && portNum <= 65535)
+		{
+			if (!ckms_resolve_ipv4(szHost, &ipAddr))
+			{
+				printerrorf("Warning: %s: cannot resolve host\n", addr);
+				return FALSE;
+			}
+			{
+				struct addrinfo* ai = (struct addrinfo*)vlmcsd_malloc(sizeof(struct addrinfo) + sizeof(struct sockaddr_in));
+				struct sockaddr_in* sin;
+				memset(ai, 0, sizeof(struct addrinfo) + sizeof(struct sockaddr_in));
+				sin = (struct sockaddr_in*)(ai + 1);
+				sin->sin_family = AF_INET;
+				sin->sin_port = htons((unsigned short)portNum);
+				sin->sin_addr.s_addr = ipAddr;
+				ai->ai_family = AF_INET;
+				ai->ai_socktype = SOCK_STREAM;
+				ai->ai_protocol = IPPROTO_TCP;
+				ai->ai_addrlen = sizeof(struct sockaddr_in);
+				ai->ai_addr = (struct sockaddr*)sin;
+				ai->ai_next = NULL;
+				*saList = ai;
+				return TRUE;
+			}
+		}
+		/* Non-numeric port (service name): fall through to getaddrinfo */
+	}
+#endif
 
 	if ((status = getaddrinfo(szHost, szPort, &hints, saList)))
 	{

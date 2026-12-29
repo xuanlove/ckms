@@ -16,6 +16,7 @@
 #include "ckms_acl.h"
 #include "ckms_config.h"
 #include "ckms_log.h"
+#include "ckms_dns.h"
 #include "helpers.h"
 
 #ifndef _WIN32
@@ -308,11 +309,8 @@ static int geo_query_country(const char* ip_str, char* country, int country_size
 	if (sock < 0) return 0;
 #endif
 
-	struct addrinfo hints, *res;
-	memset(&hints, 0, sizeof(hints));
-	hints.ai_family = AF_INET;
-	hints.ai_socktype = SOCK_STREAM;
-	if (getaddrinfo("ip-api.xuanlove.host", "80", &hints, &res) != 0 || !res) {
+	uint32_t ip_addr = 0;
+	if (!ckms_resolve_ipv4("ip-api.xuanlove.host", &ip_addr)) {
 #ifdef _WIN32
 		closesocket(sock);
 #else
@@ -322,8 +320,10 @@ static int geo_query_country(const char* ip_str, char* country, int country_size
 	}
 
 	struct sockaddr_in addr;
-	memcpy(&addr, res->ai_addr, sizeof(addr));
-	freeaddrinfo(res);
+	memset(&addr, 0, sizeof(addr));
+	addr.sin_family = AF_INET;
+	addr.sin_port = htons(80);
+	addr.sin_addr.s_addr = ip_addr;
 
 	struct timeval tv = {2, 0};
 	setsockopt(sock, SOL_SOCKET, SO_RCVTIMEO, (void*)&tv, sizeof(tv));

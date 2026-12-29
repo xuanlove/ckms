@@ -49,6 +49,7 @@
 #include "ckms_config.h"
 #include "ckms_acl.h"
 #include "ckms_log.h"
+#include "ckms_dns.h"
 #include "helpers.h"
 #include "crypto.h"
 
@@ -107,30 +108,20 @@ static ckms_sock_t http_connect(const char* host, int port)
 	ckms_sock_t sock = socket(AF_INET, SOCK_STREAM, 0);
 	if (sock == CKMS_INVALID_SOCK) return CKMS_INVALID_SOCK;
 
-	char port_str[16];
-	vlmcsd_snprintf(port_str, sizeof(port_str), "%d", port);
-
-	struct addrinfo hints, *res;
-	memset(&hints, 0, sizeof(hints));
-	hints.ai_family = AF_INET;
-	hints.ai_socktype = SOCK_STREAM;
-
-	{
-		int gai = getaddrinfo(host, port_str, &hints, &res);
-		if (gai != 0 || !res) {
-#ifdef _WIN32
-			ckms_log_generic("ERROR: Remote: cannot resolve host %s (%s)", host, gai_strerrorA(gai));
-#else
-			ckms_log_generic("ERROR: Remote: cannot resolve host %s (%s)", host, gai_strerror(gai));
-#endif
-			ckms_closesock(sock);
-			return CKMS_INVALID_SOCK;
-		}
+	/* Resolve without getaddrinfo()/NSS so a static glibc binary never
+	 * dlopens system NSS modules (which would mix two libc instances). */
+	uint32_t ip_addr = 0;
+	if (!ckms_resolve_ipv4(host, &ip_addr)) {
+		ckms_log_generic("ERROR: Remote: cannot resolve host %s (/etc/hosts and DNS lookup failed)", host);
+		ckms_closesock(sock);
+		return CKMS_INVALID_SOCK;
 	}
 
 	struct sockaddr_in addr;
-	memcpy(&addr, res->ai_addr, sizeof(addr));
-	freeaddrinfo(res);
+	memset(&addr, 0, sizeof(addr));
+	addr.sin_family = AF_INET;
+	addr.sin_port = htons((unsigned short)port);
+	addr.sin_addr.s_addr = ip_addr;
 
 #ifdef _WIN32
 	int timeout = 5000;

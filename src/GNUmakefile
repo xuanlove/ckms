@@ -399,16 +399,16 @@ SRCS = crypto.c kms.c endian.c output.c shared_globals.c helpers.c
 HEADERS = $(CONFIG) types.h rpc.h vlmcsd.h endian.h crypto.h kms.h network.h output.h shared_globals.h vlmcs.h helpers.h kmsdata.h
 DEPS = $(patsubst %,../build/%,$(MULTI_SRCS:.c=.d))
 
-VLMCSD_SRCS = vlmcsd.c kmsdata.c $(SRCS) ckms_config.c ckms_log.c ckms_acl.c ckms_service.c ckms_remote.c
+VLMCSD_SRCS = vlmcsd.c kmsdata.c $(SRCS) ckms_config.c ckms_log.c ckms_acl.c ckms_service.c ckms_remote.c ckms_dns.c
 VLMCSD_OBJS = $(patsubst %,../build/%,$(VLMCSD_SRCS:.c=.o))
 
-VLMCS_SRCS = vlmcs.c kmsdata-full.c $(SRCS)
+VLMCS_SRCS = vlmcs.c kmsdata-full.c $(SRCS) ckms_dns.c
 VLMCS_OBJS = $(patsubst %,../build/%,$(VLMCS_SRCS:.c=.o))
 
-MULTI_SRCS = vlmcsd.c vlmcs.c vlmcsdmulti.c kmsdata-full.c $(SRCS)
-MULTI_OBJS = $(patsubst %,../build/%,$(SRCS:.c=.o)) ../build/kmsdata-full.o ../build/vlmcsd-m.o ../build/vlmcs-m.o ../build/vlmcsdmulti-m.o
+MULTI_SRCS = vlmcsd.c vlmcs.c vlmcsdmulti.c kmsdata-full.c $(SRCS) ckms_dns.c
+MULTI_OBJS = $(patsubst %,../build/%,$(SRCS:.c=.o)) ../build/ckms_dns.o ../build/kmsdata-full.o ../build/vlmcsd-m.o ../build/vlmcs-m.o ../build/vlmcsdmulti-m.o
 
-DLL_SRCS = libkms.c vlmcs.c $(SRCS)
+DLL_SRCS = libkms.c vlmcs.c $(SRCS) ckms_dns.c
 DLL_OBJS = $(patsubst %,../build/%,$(DLL_SRCS:.c=-l.o))
 A_OBJS = $(patsubst %,../build/%,$(DLL_SRCS:.c=-a.o))
 
