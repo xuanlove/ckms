@@ -76,6 +76,10 @@ DNS_PARSER ?= OS
 
 VLMCSD_VERSION ?= $(shell test -d ../.git && git describe)
 
+# CKMS: clean version reported in heartbeats and startup shutdown logs.
+# Defaults to git describe; build-release.sh passes the release tag explicitly.
+CKMS_VERSION ?= $(shell test -d ../.git && git describe --tags --always 2>/dev/null)
+
 FEATURES ?= full
 VERBOSE ?= NO
 
@@ -381,6 +385,10 @@ libkms-static: $(REAL_A_NAME)
 
 ifneq ($(strip $(VLMCSD_VERSION)),)
   BASECFLAGS += -DVERSION=\"$(VLMCSD_VERSION),\ built\ $(shell date -u '+%Y-%m-%d %H:%M:%S' | sed -e 's/ /\\ /g')\ UTC\" 
+endif
+
+ifneq ($(strip $(CKMS_VERSION)),)
+  BASECFLAGS += -DCKMS_VERSION=\"$(CKMS_VERSION)\"
 endif
 
 ifdef CAT

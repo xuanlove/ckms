@@ -416,7 +416,7 @@ chmod -R 755 /var/www/html/ckms/data
 4. 重启 ckmsd 或发送 SIGHUP 热重载
 ```
 
-> **排查离线**：启用 `RemoteEnable=true` 且 `LogEnabled=true` 后，启动日志会打印 `CKMS ckms-1.0 startup: config_loaded=1 remote_enabled=1 url=... tls=built-in`；随后每 120 秒心跳、600 秒同步。
+> **排查离线**：启用 `RemoteEnable=true` 且 `LogEnabled=true` 后，启动日志会打印 `CKMS v1.4.3 startup: config_loaded=1 remote_enabled=1 url=... tls=built-in`；随后每 120 秒心跳、600 秒同步。
 > 常见日志线索：`ERROR: Remote: cannot resolve host ...`（DNS）、`ERROR: Remote: cannot connect to ...`（网络/端口）、`ERROR: Remote TLS handshake ... failed`（TLS）、`WARNING: Remote POST /api/heartbeat.php -> HTTP 401/403/404 ...`（时间偏差/Key/路径）、`WARNING: Heartbeat NOT delivered`（心跳未送达）。
 
 ### 日志查看

@@ -18,6 +18,19 @@ OSSL_TARBALL="$OSSL_DIR/openssl-$OSSL_VER.tar.gz"
 OSSL_SRC="$OSSL_DIR/src"
 JOBS=$(nproc 2>/dev/null || echo 2)
 
+# 发布版本号：优先环境变量 VERSION；其次在干净的源码树上取 git tag/描述；
+# 都不满足时使用 src/config.h 中的 VERSION 默认值。
+VER="${VERSION:-}"
+if [ -z "$VER" ] && git -C "$ROOT" rev-parse --git-dir >/dev/null 2>&1; then
+  if [ -z "$(git -C "$ROOT" status --porcelain -- src 2>/dev/null)" ]; then
+    VER="$(git -C "$ROOT" describe --tags --always 2>/dev/null || true)"
+  fi
+fi
+VER_ARGS=""
+if [ -n "$VER" ]; then
+  VER_ARGS="CKMS_VERSION=$VER VLMCSD_VERSION=$VER"
+fi
+
 rm -rf "$OUT"
 mkdir -p "$OUT" "$OSSL_DIR"
 
@@ -68,7 +81,7 @@ build() {
   cp "$SRC"/*.c "$SRC"/*.h "$bdir/src/"
   cp "$SRC"/GNUmakefile "$bdir/src/"
   echo "=== Building $name ==="
-  ( cd "$bdir/src" && make -j"$JOBS" CC=$cc HAVE_SSL=1 \
+  ( cd "$bdir/src" && make -j"$JOBS" CC=$cc HAVE_SSL=1 $VER_ARGS \
       CFLAGS="-I$ossl/include $extra_cflags" \
       LDFLAGS="-L$ossl/lib -L$ossl/lib64 $extra_ldflags" \
       PROGRAM_NAME=../bin/ckmsd$ext CLIENT_NAME=../bin/ckms$ext 2>&1 | tail -4 )

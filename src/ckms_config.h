@@ -8,8 +8,10 @@
 
 #include "types.h"
 
+/* CKMS internal/reported version follows the release tag (VERSION from config.h),
+ * overridden at build time via -DCKMS_VERSION when built from build-release.sh. */
 #ifndef CKMS_VERSION
-#define CKMS_VERSION "ckms-1.0"
+#define CKMS_VERSION VERSION
 #endif
 
 #define CKMS_DEFAULT_MAX_REQUESTS 20
