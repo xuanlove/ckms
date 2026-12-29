@@ -79,7 +79,8 @@ static int windows_install_service()
 		}
 	}
 
-	/* Copy config.ini from exe directory */
+	/* Copy config.ini from exe directory (never overwrite an existing one:
+	 * upgrades must keep the user's RemoteUrl / API key settings) */
 	{
 		char exe_dir[MAX_PATH], cfg_src[MAX_PATH + 32], cfg_dst[MAX_PATH + 32];
 		strncpy(exe_dir, exe_path, MAX_PATH);
@@ -92,29 +93,35 @@ static int windows_install_service()
 		}
 		snprintf(cfg_dst, sizeof(cfg_dst), "C:\\ckmsd\\config.ini");
 
-		FILE* test_f = fopen(cfg_src, "r");
-		if (test_f) {
-			fclose(test_f);
-			CopyFileA(cfg_src, cfg_dst, FALSE);
-			printf("Copied %s -> %s\n", cfg_src, cfg_dst);
+		FILE* dst_f = fopen(cfg_dst, "r");
+		if (dst_f) {
+			fclose(dst_f);
+			printf("Keeping existing %s\n", cfg_dst);
 		} else {
-			/* Create default config.ini */
-			FILE* def_f = fopen(cfg_dst, "w");
-			if (def_f) {
-				fprintf(def_f, "; CKMS KMS Server Configuration\n");
-				fprintf(def_f, "MaxRequests=20\n");
-				fprintf(def_f, "WindowMinutes=1\n");
-				fprintf(def_f, "RemoteEnable=false\n");
-				fprintf(def_f, "RemoteUrl=\n");
-				fprintf(def_f, "RemoteApiKey=\n");
-				fprintf(def_f, "RemoteIPEnable=false\n");
-				fprintf(def_f, "GeoFilterEnable=false\n");
-				fprintf(def_f, "GeoAllowCountries=\n");
-				fprintf(def_f, "LogEnabled=true\n");
-				fprintf(def_f, "LogRetentionDays=30\n");
-				fprintf(def_f, "LogDir=C:\\ckmsd\\Log\n");
-				fclose(def_f);
-				printf("Created default %s\n", cfg_dst);
+			FILE* test_f = fopen(cfg_src, "r");
+			if (test_f) {
+				fclose(test_f);
+				CopyFileA(cfg_src, cfg_dst, FALSE);
+				printf("Copied %s -> %s\n", cfg_src, cfg_dst);
+			} else {
+				/* Create default config.ini */
+				FILE* def_f = fopen(cfg_dst, "w");
+				if (def_f) {
+					fprintf(def_f, "; CKMS KMS Server Configuration\n");
+					fprintf(def_f, "MaxRequests=20\n");
+					fprintf(def_f, "WindowMinutes=1\n");
+					fprintf(def_f, "RemoteEnable=false\n");
+					fprintf(def_f, "RemoteUrl=\n");
+					fprintf(def_f, "RemoteApiKey=\n");
+					fprintf(def_f, "RemoteIPEnable=false\n");
+					fprintf(def_f, "GeoFilterEnable=false\n");
+					fprintf(def_f, "GeoAllowCountries=\n");
+					fprintf(def_f, "LogEnabled=true\n");
+					fprintf(def_f, "LogRetentionDays=30\n");
+					fprintf(def_f, "LogDir=C:\\ckmsd\\Log\n");
+					fclose(def_f);
+					printf("Created default %s\n", cfg_dst);
+				}
 			}
 		}
 	}
@@ -256,30 +263,38 @@ static int linux_install_service()
 			snprintf(config_dst, sizeof(config_dst), "/opt/ckmsd/config.ini");
 		}
 
-		FILE* test_f = fopen(config_src, "r");
-		if (test_f) {
-			fclose(test_f);
-			snprintf(cmd, sizeof(cmd), "cp -f \"%s\" \"%s\"", config_src, config_dst);
-			system(cmd);
-			printf("Copied %s to %s\n", config_src, config_dst);
+		/* Never overwrite an existing config.ini: upgrades must keep the
+		 * user's RemoteEnable / RemoteUrl / RemoteApiKey settings. */
+		FILE* dst_f = fopen(config_dst, "r");
+		if (dst_f) {
+			fclose(dst_f);
+			printf("Keeping existing %s\n", config_dst);
 		} else {
-			/* Create a default config.ini */
-			FILE* def_f = fopen(config_dst, "w");
-			if (def_f) {
-				fprintf(def_f, "; CKMS KMS Server Configuration\n");
-				fprintf(def_f, "MaxRequests=20\n");
-				fprintf(def_f, "WindowMinutes=1\n");
-				fprintf(def_f, "RemoteEnable=false\n");
-				fprintf(def_f, "RemoteUrl=\n");
-				fprintf(def_f, "RemoteApiKey=\n");
-				fprintf(def_f, "RemoteIPEnable=false\n");
-				fprintf(def_f, "GeoFilterEnable=false\n");
-				fprintf(def_f, "GeoAllowCountries=\n");
-				fprintf(def_f, "LogEnabled=true\n");
-				fprintf(def_f, "LogRetentionDays=30\n");
-				fprintf(def_f, "LogDir=/opt/ckmsd/Log\n");
-				fclose(def_f);
-				printf("Created default %s\n", config_dst);
+			FILE* test_f = fopen(config_src, "r");
+			if (test_f) {
+				fclose(test_f);
+				snprintf(cmd, sizeof(cmd), "cp -f \"%s\" \"%s\"", config_src, config_dst);
+				system(cmd);
+				printf("Copied %s to %s\n", config_src, config_dst);
+			} else {
+				/* Create a default config.ini */
+				FILE* def_f = fopen(config_dst, "w");
+				if (def_f) {
+					fprintf(def_f, "; CKMS KMS Server Configuration\n");
+					fprintf(def_f, "MaxRequests=20\n");
+					fprintf(def_f, "WindowMinutes=1\n");
+					fprintf(def_f, "RemoteEnable=false\n");
+					fprintf(def_f, "RemoteUrl=\n");
+					fprintf(def_f, "RemoteApiKey=\n");
+					fprintf(def_f, "RemoteIPEnable=false\n");
+					fprintf(def_f, "GeoFilterEnable=false\n");
+					fprintf(def_f, "GeoAllowCountries=\n");
+					fprintf(def_f, "LogEnabled=true\n");
+					fprintf(def_f, "LogRetentionDays=30\n");
+					fprintf(def_f, "LogDir=/opt/ckmsd/Log\n");
+					fclose(def_f);
+					printf("Created default %s\n", config_dst);
+				}
 			}
 		}
 	}

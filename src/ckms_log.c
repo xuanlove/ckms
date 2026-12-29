@@ -16,6 +16,7 @@
 #include "ckms_log.h"
 #include "ckms_config.h"
 #include "helpers.h"
+#include "shared_globals.h"
 
 #ifndef _WIN32
 #include <sys/stat.h>
@@ -236,61 +237,107 @@ void ckms_log_init()
 
 void ckms_log_request(const char* ip, const char* request_info)
 {
-	if (!g_ckms_config.log_enabled) return;
+	int file_on = g_ckms_config.log_enabled ? 1 : 0;
+	int console_on = logstdout ? 1 : 0;
+	if (!file_on && !console_on) return;
 	log_lock();
-	open_log_file();
-	if (g_log_file) {
+	{
 		char timebuf[64];
 		get_time_str(timebuf, sizeof(timebuf));
-		fprintf(g_log_file, "[%s] REQUEST  %s: %s\n", timebuf, ip ? ip : "-", request_info ? request_info : "");
-		fflush(g_log_file);
+		if (file_on) {
+			open_log_file();
+			if (g_log_file) {
+				fprintf(g_log_file, "[%s] REQUEST  %s: %s\n", timebuf, ip ? ip : "-", request_info ? request_info : "");
+				fflush(g_log_file);
+			}
+		}
+		if (console_on) {
+			fprintf(stdout, "[%s] REQUEST  %s: %s\n", timebuf, ip ? ip : "-", request_info ? request_info : "");
+			fflush(stdout);
+		}
 	}
 	log_unlock();
 }
 
 void ckms_log_response(const char* ip, const char* response_info)
 {
-	if (!g_ckms_config.log_enabled) return;
+	int file_on = g_ckms_config.log_enabled ? 1 : 0;
+	int console_on = logstdout ? 1 : 0;
+	if (!file_on && !console_on) return;
 	log_lock();
-	open_log_file();
-	if (g_log_file) {
+	{
 		char timebuf[64];
 		get_time_str(timebuf, sizeof(timebuf));
-		fprintf(g_log_file, "[%s] RESPONSE %s: %s\n", timebuf, ip ? ip : "-", response_info ? response_info : "");
-		fflush(g_log_file);
+		if (file_on) {
+			open_log_file();
+			if (g_log_file) {
+				fprintf(g_log_file, "[%s] RESPONSE %s: %s\n", timebuf, ip ? ip : "-", response_info ? response_info : "");
+				fflush(g_log_file);
+			}
+		}
+		if (console_on) {
+			fprintf(stdout, "[%s] RESPONSE %s: %s\n", timebuf, ip ? ip : "-", response_info ? response_info : "");
+			fflush(stdout);
+		}
 	}
 	log_unlock();
 }
 
 void ckms_log_generic(const char* fmt, ...)
 {
-	if (!g_ckms_config.log_enabled) return;
+	int file_on = g_ckms_config.log_enabled ? 1 : 0;
+	int console_on = logstdout ? 1 : 0;
+	char msg[2048];
+	va_list args;
+
+	if (!file_on && !console_on) return;
+
+	va_start(args, fmt);
+	vlmcsd_vsnprintf(msg, sizeof(msg), fmt, args);
+	va_end(args);
+	msg[sizeof(msg) - 1] = 0;
+
 	log_lock();
-	open_log_file();
-	if (g_log_file) {
+	{
 		char timebuf[64];
 		get_time_str(timebuf, sizeof(timebuf));
-		fprintf(g_log_file, "[%s] INFO: ", timebuf);
-		va_list args;
-		va_start(args, fmt);
-		vfprintf(g_log_file, fmt, args);
-		va_end(args);
-		fprintf(g_log_file, "\n");
-		fflush(g_log_file);
+		if (file_on) {
+			open_log_file();
+			if (g_log_file) {
+				fprintf(g_log_file, "[%s] INFO: %s\n", timebuf, msg);
+				fflush(g_log_file);
+			}
+		}
+		if (console_on) {
+			/* -e / logstdout: mirror CKMS messages to stdout as well so that
+			 * foreground debugging shows remote/startup diagnostics directly. */
+			fprintf(stdout, "[%s] INFO: %s\n", timebuf, msg);
+			fflush(stdout);
+		}
 	}
 	log_unlock();
 }
 
 void ckms_log_ban(const char* ip, const char* reason)
 {
-	if (!g_ckms_config.log_enabled) return;
+	int file_on = g_ckms_config.log_enabled ? 1 : 0;
+	int console_on = logstdout ? 1 : 0;
+	if (!file_on && !console_on) return;
 	log_lock();
-	open_log_file();
-	if (g_log_file) {
+	{
 		char timebuf[64];
 		get_time_str(timebuf, sizeof(timebuf));
-		fprintf(g_log_file, "[%s] BAN      %s: %s\n", timebuf, ip ? ip : "-", reason ? reason : "");
-		fflush(g_log_file);
+		if (file_on) {
+			open_log_file();
+			if (g_log_file) {
+				fprintf(g_log_file, "[%s] BAN      %s: %s\n", timebuf, ip ? ip : "-", reason ? reason : "");
+				fflush(g_log_file);
+			}
+		}
+		if (console_on) {
+			fprintf(stdout, "[%s] BAN      %s: %s\n", timebuf, ip ? ip : "-", reason ? reason : "");
+			fflush(stdout);
+		}
 	}
 	log_unlock();
 }

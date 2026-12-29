@@ -786,6 +786,27 @@ static int8_t GetCsvlkIndexFromName(const char* s)
 	return -1;
 }
 
+/* CKMS: keys that belong to CKMS's own config.ini loader (ckms_config.c).
+ * They are not vlmcsd INI parameters, so pass 2 must ignore them silently
+ * instead of printing "Unknown keyword" warnings on every startup. */
+static BOOL isCkmsConfigKey(const char* s)
+{
+	static const char* const keys[] = {
+		"MaxRequests", "WindowMinutes", "RemoteEnable", "RemoteUrl",
+		"RemoteApiKey", "RemoteIPEnable", "GeoFilterEnable",
+		"GeoAllowCountries", "LogEnabled", "LogRetentionDays", "LogDir"
+	};
+	unsigned int i;
+	for (i = 0; i < vlmcsd_countof(keys); i++)
+	{
+		size_t len = strlen(keys[i]);
+		if (!strncasecmp(keys[i], s, len) &&
+			(s[len] == '=' || s[len] == ' ' || s[len] == '\t' || s[len] == 0))
+			return TRUE;
+	}
+	return FALSE;
+}
+
 static BOOL handleIniFileEpidParameter(const char* s, uint8_t allowIniFileDirectives, const char* ePidSource)
 {
 	int_fast16_t i;
@@ -800,6 +821,8 @@ static BOOL handleIniFileEpidParameter(const char* s, uint8_t allowIniFileDirect
 			}
 		}
 	}
+
+	if (isCkmsConfigKey(s)) return TRUE;
 
 	i = GetCsvlkIndexFromName(s);
 
