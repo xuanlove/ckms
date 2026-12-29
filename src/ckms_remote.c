@@ -417,13 +417,15 @@ static int http_do(const char* method, const char* url_path, const char* body, c
 		ckms_hmac_sha256_hex(api_key ? api_key : "", sig_input, signature);
 	}
 
-#define HTTP_BUF_SIZE 32768
-	char* request = (char*)vlmcsd_malloc(HTTP_BUF_SIZE);
+	/* Size the request buffer from the body so large heartbeats (many
+	 * auto-banned IPs) are never truncated. */
+	int http_buf_size = body ? ((int)strlen(body) + 4096) : 4096;
+	char* request = (char*)vlmcsd_malloc((size_t)http_buf_size);
 	if (!request) { conn_close(&conn); return -1; }
 	int req_len;
 
 	if (body) {
-		req_len = vlmcsd_snprintf(request, HTTP_BUF_SIZE,
+		req_len = vlmcsd_snprintf(request, (size_t)http_buf_size,
 			"%s %s HTTP/1.0\r\n"
 			"Host: %s\r\n"
 			"X-Api-Key: %s\r\n"
@@ -437,7 +439,7 @@ static int http_do(const char* method, const char* url_path, const char* body, c
 			"%s",
 			method, path, host, api_key, nonce, timestamp_str, signature, (int)strlen(body), body);
 	} else {
-		req_len = vlmcsd_snprintf(request, HTTP_BUF_SIZE,
+		req_len = vlmcsd_snprintf(request, (size_t)http_buf_size,
 			"%s %s HTTP/1.0\r\n"
 			"Host: %s\r\n"
 			"X-Api-Key: %s\r\n"
@@ -575,9 +577,12 @@ static char* get_remote_ip()
 
 static void send_heartbeat()
 {
-	const char* ccbl = ckms_acl_get_ccblacklist();
+	const int ccbl_buf_size = CKMS_MAX_AUTOBAN_ENTRIES * 64 + 64;
+	char* ccbl = (char*)vlmcsd_malloc((size_t)ccbl_buf_size);
 	char my_addr[256] = "127.0.0.2:1688";
 	int have_remote_ip = 0;
+
+	ckms_acl_get_ccblacklist(ccbl, ccbl_buf_size);
 
 	/* Try remote IP first if enabled */
 	if (g_ckms_config.remote_ip_enabled) {
@@ -645,75 +650,63 @@ static void send_heartbeat()
 		ckms_log_generic("RemoteIP: using %s", my_addr);
 	}
 
-	char* ccbl_escaped = NULL;
-	int cc_lines = 0;
-	{
-		const char* p = ccbl ? ccbl : "";
-		while (*p && cc_lines < 500) {
-			if (*p == '\n') cc_lines++;
-			p++;
-		}
-	}
-	int cc_total = ccbl ? (int)strlen(ccbl) + 1 : 1;
-	ccbl_escaped = (char*)vlmcsd_malloc(cc_total * 4 + 1024);
-	ccbl_escaped[0] = 0;
+	int cc_total = (int)strlen(ccbl) + 1;
+	int cc_alloc = cc_total * 2 + 16384;
+	char* ccbl_escaped = (char*)vlmcsd_malloc((size_t)cc_alloc);
+	char* w = ccbl_escaped;
+	char* w_end = ccbl_escaped + cc_alloc - 1;
 
-	if (ccbl && *ccbl) {
+	*w++ = '[';
+	if (*ccbl) {
 		/* Manual line splitting (strtok is not thread-safe and the KMS
 		 * connection threads share this process) */
 		char* buf = vlmcsd_strdup(ccbl);
 		char* p = buf;
 		int first = 1;
-		strcat(ccbl_escaped, "[");
 		while (p && *p) {
 			char* nl = strchr(p, '\n');
-			const char* s = p;
+			const char* t = p;
 			if (nl) *nl = 0;
-			while (*s && isspace((unsigned char)*s)) s++;
-			if (*s) {
-				char* comma = strchr(s, ',');
-				if (comma) *comma = 0;
-				if (!first) strcat(ccbl_escaped, ",");
-				strcat(ccbl_escaped, "\"");
-				char tmp[256];
-				int j = 0;
-				const char* t = s;
-				while (*t && j < 250) {
-					if (*t == '"' || *t == '\\') { tmp[j++] = '\\'; if (j < 250) tmp[j++] = *t; }
-					else if (*t == '\r' || *t == '\n') break;
-					else tmp[j++] = *t;
-					t++;
+			while (*t && isspace((unsigned char)*t)) t++;
+			if (*t) {
+				if (!first && w < w_end) *w++ = ',';
+				if (w < w_end) *w++ = '"';
+				while (*t && *t != '\r' && *t != '\n' && w + 2 < w_end) {
+					if (*t == '"' || *t == '\\') *w++ = '\\';
+					*w++ = *t++;
 				}
-				tmp[j] = 0;
-				strcat(ccbl_escaped, tmp);
-				strcat(ccbl_escaped, "\"");
+				if (w < w_end) *w++ = '"';
 				first = 0;
 			}
 			p = nl ? nl + 1 : NULL;
 		}
-		strcat(ccbl_escaped, "]");
 		free(buf);
-	} else {
-		strcpy(ccbl_escaped, "[]");
 	}
+	if (w < w_end) *w++ = ']';
+	*w = 0;
 
-	char* body = (char*)vlmcsd_malloc(32768);
-	if (!body) { free(ccbl_escaped); return; }
-	vlmcsd_snprintf(body, 32768,
-		"{\"version\":\"" CKMS_VERSION "\",\"listen_addr\":\"%s\",\"blocked_ips\":%s}",
-		my_addr, ccbl_escaped);
+	{
+		size_t body_size = strlen(ccbl_escaped) + strlen(my_addr) + 256;
+		char* body = (char*)vlmcsd_malloc(body_size);
+		if (body) {
+			vlmcsd_snprintf(body, body_size,
+				"{\"version\":\"" CKMS_VERSION "\",\"listen_addr\":\"%s\",\"blocked_ips\":%s}",
+				my_addr, ccbl_escaped);
 
-	if (http_do("POST", "heartbeat.php", body, NULL, 0) != 0) {
-		ckms_log_generic("WARNING: Heartbeat NOT delivered - the server will be shown offline in the panel (see the HTTP/TLS error above)");
-	} else {
-		static int logged_ok = 0;
-		if (!logged_ok) {
-			logged_ok = 1;
-			ckms_log_generic("Remote: heartbeat delivered successfully (server should show online in the panel)");
+			if (http_do("POST", "heartbeat.php", body, NULL, 0) != 0) {
+				ckms_log_generic("WARNING: Heartbeat NOT delivered - the server will be shown offline in the panel (see the HTTP/TLS error above)");
+			} else {
+				static int logged_ok = 0;
+				if (!logged_ok) {
+					logged_ok = 1;
+					ckms_log_generic("Remote: heartbeat delivered successfully (server should show online in the panel)");
+				}
+			}
+			free(body);
 		}
 	}
 	free(ccbl_escaped);
-	free(body);
+	free(ccbl);
 }
 
 /* Extract string value for a JSON key from a flat JSON object.

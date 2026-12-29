@@ -51,7 +51,7 @@ static int acl_mutex_init = 0;
 
 #define MAX_ACL_ENTRIES      4096
 #define MAX_RATE_ENTRIES     65536
-#define MAX_AUTOBAN_ENTRIES  4096
+#define MAX_AUTOBAN_ENTRIES  CKMS_MAX_AUTOBAN_ENTRIES
 
 typedef struct {
 	uint32_t ip_start;
@@ -724,43 +724,60 @@ void ckms_acl_set_remote_blacklist(const char* data)
 	ACL_UNLOCK();
 }
 
-const char* ckms_acl_get_ccblacklist()
+/* Write newline-separated auto-banned IP tokens (the part before ',' on each
+ * ccblacklist.txt line) into out and return bytes written.
+ * The old implementation used a fixed 4 KB buffer, so only ~76 entries were
+ * reported via heartbeat; now the caller supplies a buffer sized for all
+ * MAX_AUTOBAN_ENTRIES entries and comments are stripped. */
+int ckms_acl_get_ccblacklist(char* out, int out_size)
 {
-	static _TLS char buf[4096];
-	memset(buf, 0, sizeof(buf));
+	int offset = 0;
+
+	if (!out || out_size <= 0) return 0;
+	out[0] = 0;
 
 	/* Read from file directly */
 	FILE* f = fopen("ccblacklist.txt", "r");
 	if (f) {
-		int offset = 0;
 		char line[512];
-		while (fgets(line, sizeof(line), f) && offset < (int)sizeof(buf) - 128) {
-			int len = (int)strlen(line);
-			if (len > 0) {
-				if (offset + len < (int)sizeof(buf) - 1) {
-					memcpy(buf + offset, line, len);
-					offset += len;
-					if (buf[offset - 1] != '\n' && offset + 1 < (int)sizeof(buf)) {
-						buf[offset++] = '\n';
-					}
-				}
-			}
+		int entries = 0;
+		while (fgets(line, sizeof(line), f) && entries < MAX_AUTOBAN_ENTRIES) {
+			char* s = line;
+			char* p;
+			size_t tok_len;
+			p = strchr(line, '\n'); if (p) *p = 0;
+			p = strchr(line, '\r'); if (p) *p = 0;
+			p = strchr(line, ',');  if (p) *p = 0;
+			while (*s == ' ' || *s == '\t') s++;
+			if (!*s || *s == '#' || *s == ';') continue;
+			tok_len = strlen(s);
+			if (offset + (int)tok_len + 2 > out_size) break;
+			memcpy(out + offset, s, tok_len);
+			offset += (int)tok_len;
+			out[offset++] = '\n';
+			out[offset] = 0;
+			entries++;
 		}
-		buf[offset] = 0;
 		fclose(f);
-		return buf;
+		return offset;
 	}
 
 	/* Fallback to memory */
 	ACL_LOCK();
-	int offset = 0;
-	for (int i = 0; i < g_autoban_count; i++) {
-		char ip_str[64];
-		ip_uint32_to_str(g_autoban_list[i].ip_start, ip_str, sizeof(ip_str));
-		int written = vlmcsd_snprintf(buf + offset, sizeof(buf) - offset, "%s,%s\n", ip_str, g_autoban_list[i].comment);
-		if (written > 0) offset += written;
-		if (offset >= (int)sizeof(buf) - 128) break;
+	{
+		int i;
+		for (i = 0; i < g_autoban_count; i++) {
+			char ip_str[64];
+			int len;
+			ip_uint32_to_str(g_autoban_list[i].ip_start, ip_str, sizeof(ip_str));
+			len = (int)strlen(ip_str);
+			if (offset + len + 2 > out_size) break;
+			memcpy(out + offset, ip_str, len);
+			offset += len;
+			out[offset++] = '\n';
+			out[offset] = 0;
+		}
 	}
 	ACL_UNLOCK();
-	return buf;
+	return offset;
 }

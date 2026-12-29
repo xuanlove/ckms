@@ -25,6 +25,8 @@ int ckms_acl_is_autobanned(const char* ip);
 void ckms_acl_set_remote_whitelist(const char* data);
 void ckms_acl_set_remote_blacklist(const char* data);
 
-const char* ckms_acl_get_ccblacklist();
+#define CKMS_MAX_AUTOBAN_ENTRIES 4096
+/* Writes newline-separated auto-banned IP tokens into out, returns bytes written. */
+int ckms_acl_get_ccblacklist(char* out, int out_size);
 
 #endif
