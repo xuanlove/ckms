@@ -16,6 +16,7 @@
 #include "helpers.h"
 
 CkmsConfig g_ckms_config;
+static int g_ckms_config_file_loaded = 0;
 
 static char* trim_line(char* s)
 {
@@ -61,18 +62,20 @@ void ckms_config_init()
 	vlmcsd_snprintf(g_ckms_config.log_dir, sizeof(g_ckms_config.log_dir), "Log");
 }
 
-void ckms_config_load(const char* ini_file)
+int ckms_config_load(const char* ini_file)
 {
 	FILE* f;
 	char line[512];
 
 	ckms_config_init();
+	g_ckms_config_file_loaded = 0;
 
 	if (!ini_file) ini_file = "config.ini";
 
 	f = fopen(ini_file, "r");
-	if (!f) f = fopen("config.ini", "r");
-	if (!f) return;
+	if (!f && strcmp(ini_file, "config.ini") != 0) f = fopen("config.ini", "r");
+	if (!f) return 0;
+	g_ckms_config_file_loaded = 1;
 
 	while (fgets(line, sizeof(line), f))
 	{
@@ -115,6 +118,12 @@ void ckms_config_load(const char* ini_file)
 	}
 
 	fclose(f);
+	return 1;
+}
+
+int ckms_config_file_loaded()
+{
+	return g_ckms_config_file_loaded;
 }
 
 int_fast8_t ckms_config_get_remote_enabled()

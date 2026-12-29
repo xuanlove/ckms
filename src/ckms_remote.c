@@ -115,9 +115,17 @@ static ckms_sock_t http_connect(const char* host, int port)
 	hints.ai_family = AF_INET;
 	hints.ai_socktype = SOCK_STREAM;
 
-	if (getaddrinfo(host, port_str, &hints, &res) != 0 || !res) {
-		ckms_closesock(sock);
-		return CKMS_INVALID_SOCK;
+	{
+		int gai = getaddrinfo(host, port_str, &hints, &res);
+		if (gai != 0 || !res) {
+#ifdef _WIN32
+			ckms_log_generic("ERROR: Remote: cannot resolve host %s (%s)", host, gai_strerrorA(gai));
+#else
+			ckms_log_generic("ERROR: Remote: cannot resolve host %s (%s)", host, gai_strerror(gai));
+#endif
+			ckms_closesock(sock);
+			return CKMS_INVALID_SOCK;
+		}
 	}
 
 	struct sockaddr_in addr;
@@ -135,6 +143,11 @@ static ckms_sock_t http_connect(const char* host, int port)
 #endif
 
 	if (connect(sock, (struct sockaddr*)&addr, sizeof(addr)) != 0) {
+#ifdef _WIN32
+		ckms_log_generic("ERROR: Remote: cannot connect to %s:%d (WSA error %d)", host, port, WSAGetLastError());
+#else
+		ckms_log_generic("ERROR: Remote: cannot connect to %s:%d: %s", host, port, strerror(errno));
+#endif
 		ckms_closesock(sock);
 		return CKMS_INVALID_SOCK;
 	}
@@ -323,6 +336,11 @@ static int http_do(const char* method, const char* url_path, const char* body, c
 		SSL_set_tlsext_host_name(ssl, host);
 		SSL_set_options(ssl, SSL_OP_NO_SSLv2 | SSL_OP_NO_SSLv3);
 		if (SSL_connect(ssl) <= 0) {
+			unsigned long ssl_err = ERR_get_error();
+			char tls_msg[256];
+			if (ssl_err) ERR_error_string_n(ssl_err, tls_msg, sizeof(tls_msg));
+			else vlmcsd_snprintf(tls_msg, sizeof(tls_msg), "connection closed during TLS handshake");
+			ckms_log_generic("ERROR: Remote TLS handshake with %s:%d failed: %s", host, port, tls_msg);
 			SSL_free(ssl);
 			conn_close(&conn);
 			return -1;
@@ -378,6 +396,7 @@ static int http_do(const char* method, const char* url_path, const char* body, c
 	}
 
 	if (conn_send(&conn, request, req_len) != req_len) {
+		ckms_log_generic("ERROR: Remote: failed to send %s %s request to %s:%d", method, path, host, port);
 		free(request);
 		conn_close(&conn);
 		return -1;
@@ -395,12 +414,14 @@ static int http_do(const char* method, const char* url_path, const char* body, c
 	free(request);
 
 	char* body_start = strstr(rbuf, "\r\n\r\n");
-	if (body_start && resp && resp_size > 0) {
+	if (body_start) {
 		body_start += 4;
-		int copy = (int)strlen(body_start);
-		if (copy >= resp_size) copy = resp_size - 1;
-		memcpy(resp, body_start, copy);
-		resp[copy] = 0;
+		if (resp && resp_size > 0) {
+			int copy = (int)strlen(body_start);
+			if (copy >= resp_size) copy = resp_size - 1;
+			memcpy(resp, body_start, copy);
+			resp[copy] = 0;
+		}
 	}
 
 	/* CKMS: check the HTTP status so errors (401/403/404/5xx or a broken
@@ -411,10 +432,15 @@ static int http_do(const char* method, const char* url_path, const char* body, c
 			const char* sp = strchr(rbuf, ' ');
 			if (sp) http_status = atoi(sp + 1);
 		}
+		if (http_status == 0) {
+			ckms_log_generic("WARNING: Remote %s %s -> no valid HTTP response (connection closed or TLS failure)", method, path);
+			free(rbuf);
+			return -1;
+		}
 		if (http_status < 200 || http_status >= 300) {
 			char snippet[121];
 			int sn = 0;
-			const char* bs = body_start ? body_start + 4 : "";
+			const char* bs = body_start ? body_start : "";
 			while (*bs && *bs != '\r' && *bs != '\n' && sn < 120) snippet[sn++] = *bs++;
 			snippet[sn] = 0;
 			ckms_log_generic("WARNING: Remote %s %s -> HTTP %d %s", method, path, http_status, snippet);
@@ -651,6 +677,12 @@ static void send_heartbeat()
 
 	if (http_do("POST", "heartbeat.php", body, NULL, 0) != 0) {
 		ckms_log_generic("WARNING: Heartbeat NOT delivered - the server will be shown offline in the panel (see the HTTP/TLS error above)");
+	} else {
+		static int logged_ok = 0;
+		if (!logged_ok) {
+			logged_ok = 1;
+			ckms_log_generic("Remote: heartbeat delivered successfully (server should show online in the panel)");
+		}
 	}
 	free(ccbl_escaped);
 	free(body);
@@ -851,14 +883,38 @@ void ckms_remote_init()
 
 void ckms_remote_start()
 {
-	if (!ckms_config_get_remote_enabled()) return;
+	const char* url = ckms_config_get_remote_url();
+	int enabled = ckms_config_get_remote_enabled() ? 1 : 0;
+#ifdef CKMS_HAVE_SSL
+	const char* tls = "built-in";
+#else
+	const char* tls = "none(HAVE_SSL=0)";
+#endif
+
+	ckms_log_generic("CKMS %s startup: config_loaded=%d remote_enabled=%d url=%s tls=%s",
+		CKMS_VERSION, ckms_config_file_loaded(), enabled,
+		(url && *url) ? url : "(empty)", tls);
+
+	if (!enabled) {
+		ckms_log_generic("Remote management DISABLED: set RemoteEnable=true in config.ini and restart the service");
+		return;
+	}
 #ifdef USE_THREADS
+	ckms_log_generic("Remote management thread starting: heartbeat every 120s, config sync every 600s");
 #ifndef _WIN32
-	pthread_create(&g_thread, NULL, thread_main, NULL);
-	pthread_detach(g_thread);
+	{
+		int rc = pthread_create(&g_thread, NULL, thread_main, NULL);
+		if (rc != 0)
+			ckms_log_generic("ERROR: Remote management thread failed to start (pthread_create rc=%d)", rc);
+		else
+			pthread_detach(g_thread);
+	}
 #else
 	g_thread = CreateThread(NULL, 0, thread_main, NULL, 0, NULL);
-	if (g_thread) CloseHandle(g_thread);
+	if (!g_thread)
+		ckms_log_generic("ERROR: Remote management thread failed to start (CreateThread error %lu)", (unsigned long)GetLastError());
+	else
+		CloseHandle(g_thread);
 #endif
 #else
 	g_remote_running = 1;

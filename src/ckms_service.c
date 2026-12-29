@@ -29,12 +29,40 @@
 
 #ifdef _WIN32
 
+static void windows_stop_existing_service(SC_HANDLE scm)
+{
+	SERVICE_STATUS status;
+	SC_HANDLE svc = OpenServiceA(scm, CKMS_SERVICE_NAME, SERVICE_STOP | SERVICE_QUERY_STATUS);
+	int i;
+	if (!svc) return;
+	if (QueryServiceStatus(svc, &status) && status.dwCurrentState != SERVICE_STOPPED) {
+		ControlService(svc, SERVICE_CONTROL_STOP, &status);
+		for (i = 0; i < 50; i++) {
+			Sleep(200);
+			if (!QueryServiceStatus(svc, &status) || status.dwCurrentState == SERVICE_STOPPED) break;
+		}
+	}
+	CloseServiceHandle(svc);
+}
+
 static int windows_install_service()
 {
 	char exe_path[MAX_PATH];
 	char bin_path[MAX_PATH];
 	char svc_cmd[MAX_PATH + 64];
 	SC_HANDLE scm, service;
+
+	scm = OpenSCManagerA(NULL, NULL, SC_MANAGER_ALL_ACCESS);
+	if (!scm) {
+		DWORD err = GetLastError();
+		printf("Failed to open SCM (Error: %lu)\n", err);
+		return (int)err;
+	}
+
+	/* Stop an existing service first: Windows locks a running executable, and
+	 * StartService on an already running service is a no-op (old binary keeps
+	 * running after an upgrade). */
+	windows_stop_existing_service(scm);
 
 	GetModuleFileNameA(NULL, exe_path, sizeof(exe_path));
 
@@ -94,13 +122,6 @@ static int windows_install_service()
 	/* Create Log directory */
 	CreateDirectoryA("C:\\ckmsd\\Log", NULL);
 	printf("Created C:\\ckmsd\\Log\\\n");
-
-	scm = OpenSCManagerA(NULL, NULL, SC_MANAGER_ALL_ACCESS);
-	if (!scm) {
-		DWORD err = GetLastError();
-		printf("Failed to open SCM (Error: %lu)\n", err);
-		return (int)err;
-	}
 
 	service = CreateServiceA(
 		scm,
@@ -294,7 +315,9 @@ static int linux_install_service()
 
 		system("systemctl daemon-reload");
 		system("systemctl enable ckms");
-		system("systemctl start ckms");
+		/* Restart (not start): start is a no-op on an already running unit,
+		 * so the old binary would keep running after an upgrade. */
+		system("systemctl restart ckms");
 	} else {
 		printf("Using init.d script...\n");
 
@@ -314,17 +337,20 @@ static int linux_install_service()
 		fprintf(f, "# Short-Description: CKMS KMS Server\n");
 		fprintf(f, "### END INIT INFO\n\n");
 		fprintf(f, "cd /opt/ckmsd\n");
+		fprintf(f, "PIDFILE=/var/run/ckmsd.pid\n");
 		fprintf(f, "case \"$1\" in\n");
 		fprintf(f, "  start)\n");
-		fprintf(f, "    cd /opt/ckmsd && /opt/ckmsd/ckmsd -D -e -i /opt/ckmsd/config.ini &\n");
+		fprintf(f, "    cd /opt/ckmsd && /opt/ckmsd/ckmsd -D -e -i /opt/ckmsd/config.ini -p $PIDFILE &\n");
 		fprintf(f, "    ;;\n");
 		fprintf(f, "  stop)\n");
-		fprintf(f, "    pkill -f ckmsd\n");
+		fprintf(f, "    pid=$(cat $PIDFILE 2>/dev/null)\n");
+		fprintf(f, "    if [ -n \"$pid\" ]; then kill \"$pid\" 2>/dev/null; rm -f $PIDFILE; else pkill -x -o ckmsd 2>/dev/null; fi\n");
 		fprintf(f, "    ;;\n");
 		fprintf(f, "  restart)\n");
-		fprintf(f, "    pkill -f ckmsd\n");
+		fprintf(f, "    pid=$(cat $PIDFILE 2>/dev/null)\n");
+		fprintf(f, "    if [ -n \"$pid\" ]; then kill \"$pid\" 2>/dev/null; rm -f $PIDFILE; else pkill -x -o ckmsd 2>/dev/null; fi\n");
 		fprintf(f, "    sleep 1\n");
-		fprintf(f, "    cd /opt/ckmsd && /opt/ckmsd/ckmsd -D -e -i /opt/ckmsd/config.ini &\n");
+		fprintf(f, "    cd /opt/ckmsd && /opt/ckmsd/ckmsd -D -e -i /opt/ckmsd/config.ini -p $PIDFILE &\n");
 		fprintf(f, "    ;;\n");
 		fprintf(f, "esac\n");
 		fprintf(f, "exit 0\n");
@@ -338,6 +364,8 @@ static int linux_install_service()
 			system("chkconfig ckms on");
 		}
 
+		/* Stop any previous instance first so the upgraded binary actually runs */
+		system("/etc/init.d/ckms stop 2>/dev/null");
 		system("/etc/init.d/ckms start");
 	}
 

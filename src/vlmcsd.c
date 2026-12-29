@@ -1847,12 +1847,9 @@ int newmain()
 		if (fn_ini) cfg_path = fn_ini;
 #		endif
 		ckms_config_load(cfg_path);
-		fprintf(stderr, "CKMS: config loaded okay, log_enabled=%d remote=%d\n",
-			g_ckms_config.log_enabled, g_ckms_config.remote_enabled);
 	}
 	ckms_log_init();
 	ckms_acl_init();
-	fprintf(stderr, "CKMS: acl init done\n");
 
 #	ifndef NO_INI_FILE
 

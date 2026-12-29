@@ -50,7 +50,8 @@ typedef struct {
 extern CkmsConfig g_ckms_config;
 
 void ckms_config_init();
-void ckms_config_load(const char* ini_file);
+int ckms_config_load(const char* ini_file);
+int ckms_config_file_loaded();
 int_fast8_t ckms_config_get_remote_enabled();
 const char* ckms_config_get_remote_url();
 const char* ckms_config_get_remote_api_key();

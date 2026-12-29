@@ -415,7 +415,35 @@ chmod -R 755 /var/www/html/ckms/data
 4. 重启 ckmsd 或发送 SIGHUP 热重载
 ```
 
-> **排查离线**：心跳/同步失败会写入日志——`WARNING: Remote POST /api/heartbeat.php -> HTTP 401/403/404 ...`（鉴权/路径问题）、`WARNING: Heartbeat NOT delivered`。
+> **排查离线**：启用 `RemoteEnable=true` 且 `LogEnabled=true` 后，启动日志会打印 `CKMS ckms-1.0 startup: config_loaded=1 remote_enabled=1 url=... tls=built-in`；随后每 120 秒心跳、600 秒同步。
+> 常见日志线索：`ERROR: Remote: cannot resolve host ...`（DNS）、`ERROR: Remote: cannot connect to ...`（网络/端口）、`ERROR: Remote TLS handshake ... failed`（TLS）、`WARNING: Remote POST /api/heartbeat.php -> HTTP 401/403/404 ...`（时间偏差/Key/路径）、`WARNING: Heartbeat NOT delivered`（心跳未送达）。
+
+### 日志查看
+
+日志按天写入 `LogDir`，默认 `Log/YYYYMMDD.log`（install 安装后 Linux 为 `/opt/ckmsd/Log/`，Windows 为 `C:\ckmsd\Log\`）。
+
+```bash
+# Linux：业务日志（心跳/配置同步/封禁/远程错误）
+tail -n 100 -f /opt/ckmsd/Log/$(date +%Y%m%d).log
+
+# Linux：systemd 服务启动日志与标准输出（-e 模式）
+journalctl -u ckms -n 100 --no-pager
+journalctl -u ckms -f
+
+# Linux：前台运行调试（日志同时输出到终端，Ctrl+C 退出）
+/opt/ckmsd/ckmsd -D -e -i /opt/ckmsd/config.ini
+
+# 确认当前运行的是新版二进制
+/opt/ckmsd/ckmsd -V
+```
+
+```powershell
+# Windows：查看日志目录与当天日志
+Get-ChildItem C:\ckmsd\Log
+Get-Content -Wait -Tail 50 "C:\ckmsd\Log\$(Get-Date -Format yyyyMMdd).log"
+```
+
+> Web 后台侧可查看 `web/data/servers.json` 的 `last_heartbeat` 是否更新，或检查 nginx/apache 访问日志中是否有 `POST /api/heartbeat.php`。
 
 ---
 
