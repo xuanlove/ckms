@@ -416,6 +416,8 @@ chmod -R 755 /var/www/html/ckms/data
 4. 重启 ckmsd 或发送 SIGHUP 热重载
 ```
 
+> **排查离线**：心跳/同步失败会写入日志——`WARNING: Remote POST /api/heartbeat.php -> HTTP 401/403/404 ...`（鉴权/路径问题）、`WARNING: Heartbeat NOT delivered`、`ERROR: ... built WITHOUT TLS support`（https 需 TLS 版）。
+
 ---
 
 ## 十、注意事项
@@ -436,7 +438,7 @@ chmod -R 755 /var/www/html/ckms/data
 
 ### ⚠ 编译
 
-- **SSL 可选**：默认不启用 SSL，远程管理走纯 HTTP。仅当 `RemoteUrl` 为 `https://` 时才需 `make HAVE_SSL=1`
+- **SSL 可选**：默认不启用 SSL，远程管理走纯 HTTP。`RemoteUrl` 为 `https://` 时**必须**使用 TLS 版：`make HAVE_SSL=1`（需 libssl-dev，链接系统 OpenSSL）；未启用 TLS 的二进制遇到 `https://` 不会上报，日志会打印 `ERROR: RemoteUrl uses https:// but this binary was built WITHOUT TLS support`。发布包中的 `ckms-linux_amd64-tls.zip` 即为 TLS 版
 - **i386 编译**：需 `gcc-multilib` + `libc6-dev-i386`，使用 `make CFLAGS=-m32 LDFLAGS=-m32`
 - **MinGW 编译**：原生 PE，不依赖 Cygwin。启用 `HAVE_SSL` 时需额外链接 `-lssl -lcrypto -lcrypt32`
 - **MS RPC**：仅 Windows 下可用（`make USE_MSRPC=1`），提供与原生 KMS 更高的兼容性

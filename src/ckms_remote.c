@@ -259,6 +259,19 @@ static int http_do(const char* method, const char* url_path, const char* body, c
 	if (strncmp(p, "https://", 8) == 0) { p += 8; port = 443; use_tls = 1; }
 	else if (strncmp(p, "http://", 7) == 0) p += 7;
 
+#ifndef CKMS_HAVE_SSL
+	/* https:// requires a build with TLS support. Fail fast with a clear
+	 * message instead of silently sending plaintext to port 443. */
+	if (use_tls) {
+		static int warned_no_tls = 0;
+		if (!warned_no_tls) {
+			warned_no_tls = 1;
+			ckms_log_generic("ERROR: RemoteUrl uses https:// but this binary was built WITHOUT TLS support. Use an http:// URL or rebuild with 'make HAVE_SSL=1' (requires OpenSSL).");
+		}
+		return -1;
+	}
+#endif
+
 	const char* slash = strchr(p, '/');
 	/* url_path is always relative (e.g. "heartbeat.php"); strip any leading
 	 * slashes so the base path from RemoteUrl is preserved:
@@ -389,6 +402,26 @@ static int http_do(const char* method, const char* url_path, const char* body, c
 		resp[copy] = 0;
 	}
 
+	/* CKMS: check the HTTP status so errors (401/403/404/5xx or a broken
+	 * connection) become visible in the log instead of failing silently. */
+	{
+		int http_status = 0;
+		if (strncmp(rbuf, "HTTP/", 5) == 0) {
+			const char* sp = strchr(rbuf, ' ');
+			if (sp) http_status = atoi(sp + 1);
+		}
+		if (http_status < 200 || http_status >= 300) {
+			char snippet[121];
+			int sn = 0;
+			const char* bs = body_start ? body_start + 4 : "";
+			while (*bs && *bs != '\r' && *bs != '\n' && sn < 120) snippet[sn++] = *bs++;
+			snippet[sn] = 0;
+			ckms_log_generic("WARNING: Remote %s %s -> HTTP %d %s", method, path, http_status, snippet);
+			free(rbuf);
+			return -1;
+		}
+	}
+
 	free(rbuf);
 	return 0;
 }
@@ -502,7 +535,6 @@ static void send_heartbeat()
 			vlmcsd_snprintf(my_addr, sizeof(my_addr), "%s", rip);
 			have_remote_ip = 1;
 		}
-		ckms_log_generic("RemoteIP: using %s", my_addr);
 	}
 
 	/* Fall back to local interface enumeration */
@@ -556,6 +588,10 @@ static void send_heartbeat()
 	}
 #endif
 	}
+	}
+
+	if (g_ckms_config.remote_ip_enabled) {
+		ckms_log_generic("RemoteIP: using %s", my_addr);
 	}
 
 	char* ccbl_escaped = NULL;
@@ -612,7 +648,9 @@ static void send_heartbeat()
 		"{\"version\":\"" CKMS_VERSION "\",\"listen_addr\":\"%s\",\"blocked_ips\":%s}",
 		my_addr, ccbl_escaped);
 
-	http_do("POST", "heartbeat.php", body, NULL, 0);
+	if (http_do("POST", "heartbeat.php", body, NULL, 0) != 0) {
+		ckms_log_generic("WARNING: Heartbeat NOT delivered - the server will be shown offline in the panel (see the HTTP/TLS error above)");
+	}
 	free(ccbl_escaped);
 	free(body);
 }
@@ -730,6 +768,7 @@ static void sync_config()
 {
 	char resp[65536];
 	if (http_do("GET", "config.php", NULL, resp, sizeof(resp)) != 0) {
+		ckms_log_generic("WARNING: Remote config sync failed; will retry later");
 		g_last_sync = time(NULL);
 		return;
 	}
