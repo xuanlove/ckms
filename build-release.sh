@@ -83,8 +83,10 @@ prepare_ossl arm64   linux-aarch64 "aarch64-linux-gnu-"
 prepare_ossl mingw64 mingw64       "x86_64-w64-mingw32-"
 prepare_ossl mingw32 mingw         "i686-w64-mingw32-"
 
-# Linux 静态 OpenSSL 需要 -ldl -lpthread 补链
-LDLIBS_LINUX="-ldl -lpthread"
+# Linux: fully static binary (glibc + OpenSSL statically linked) so the
+# release works on old distros (e.g. CentOS 7 / glibc 2.17) without any
+# GLIBC_2.xx symbol version requirements.
+LDLIBS_LINUX="-static -no-pie -ldl -lpthread"
 # MinGW 静态 OpenSSL 需要补充的系统库
 LDLIBS_MINGW="-lws2_32 -lcrypt32 -lbcrypt -lgdi32 -luser32 -ladvapi32 -lole32 -loleaut32"
 

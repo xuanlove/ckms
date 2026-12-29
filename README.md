@@ -52,13 +52,14 @@
 
 | 系统 | 架构 | 传输层 | 链接方式 |
 |:---|:---|:---|:---|
-| **Linux** | x86_64 (amd64) | Socket / MS RPC | 动态 / 静态 |
-| **Linux** | i386 | Socket | 动态 / 静态 |
-| **Linux** | ARM64 (aarch64) | Socket | 动态 / 静态 |
+| **Linux** | x86_64 (amd64) | Socket / MS RPC | 全静态（glibc + OpenSSL） |
+| **Linux** | i386 | Socket | 全静态（glibc + OpenSSL） |
+| **Linux** | ARM64 (aarch64) | Socket | 全静态（glibc + OpenSSL） |
 | **Windows** | x64 | Socket / MS RPC | 原生 PE |
 | **Windows** | x86 | Socket | 原生 PE |
 
 > 默认使用内置加密（`CRYPTO=internal`）+ 静态链接 OpenSSL TLS，**零外部依赖**，无需安装 OpenSSL 即可运行，`https://` 开箱即用。
+> 发布包中 Linux 二进制为**全静态可执行文件**（glibc 与 OpenSSL 均静态链接，无任何 `GLIBC_2.xx` 版本要求），可直接运行在 CentOS 7 等旧系统（glibc 2.17）与最新发行版上。
 > `dist/windows/amd64/`（旧构建产物）附带 `libcrypto-3-x64.dll`、`libssl-3-x64.dll`、`libwinpthread-1.dll`，与可执行文件放在同一目录即可。
 
 ---
@@ -141,7 +142,7 @@ cd src && make                        # 输出到 ../bin/
 
 ### 5.3 全平台一键构建
 
-仓库自带 `build-release.sh`，一次生成 5 个平台二进制并输出到 `release/`（全部内置 TLS，静态链接 OpenSSL，首次运行会自动下载并交叉编译 OpenSSL 3.0.16 静态库到 `/tmp/ossl`）：
+仓库自带 `build-release.sh`，一次生成 5 个平台二进制并输出到 `release/`（全部内置 TLS，静态链接 OpenSSL；Linux 版本使用 `-static -no-pie` 全静态链接 glibc，兼容 CentOS 7 / glibc 2.17 等旧系统；首次运行会自动下载并交叉编译 OpenSSL 3.0.16 静态库到 `/tmp/ossl`）：
 
 ```bash
 ./build-release.sh                    # Linux amd64/i386/arm64 + Windows x64/x86
