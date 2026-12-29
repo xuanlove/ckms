@@ -369,7 +369,7 @@ static int geo_query_country(const char* ip_str, char* country, int country_size
 		while (te < body) {
 			char* hdr_end = strstr(te, "\r\n");
 			if (!hdr_end) break;
-			if (hdr_end - te > 30 && !strncasecmp(te, "transfer-encoding:", 18)) {
+			if (hdr_end - te >= 18 && !strncasecmp(te, "transfer-encoding:", 18)) {
 				if (strstr(te, "chunked")) {
 					char chunked_buf[8192];
 					char* p = body;
@@ -467,12 +467,16 @@ static int is_country_allowed(const char* country)
 	if (!country || !*country) return 1;
 
 	char buf[256];
+	char* p;
 	vlmcsd_snprintf(buf, sizeof(buf), "%s", g_ckms_config.geo_allow_countries);
-	char* token = strtok(buf, ",");
-	while (token) {
+	p = buf;
+	while (p && *p) {
+		char* token = p;
+		char* comma = strchr(p, ',');
+		if (comma) *comma = 0;
 		while (*token == ' ') token++;
 		if (!strcasecmp(token, country)) return 1;
-		token = strtok(NULL, ",");
+		p = comma ? comma + 1 : NULL;
 	}
 	return 0;
 }
@@ -675,18 +679,23 @@ void ckms_acl_set_remote_whitelist(const char* data)
 	if (!data) return;
 	ACL_LOCK();
 	g_whitelist_count = 0;
-	char* buf = vlmcsd_strdup(data);
-	char* line = strtok(buf, "\n");
-	while (line && g_whitelist_count < MAX_ACL_ENTRIES) {
-		while (isspace((unsigned char)*line)) line++;
-		if (*line && *line != '#') {
-			parse_acl_line(line, &g_whitelist[g_whitelist_count]);
-			if (g_whitelist[g_whitelist_count].ip_start != 0)
-				g_whitelist_count++;
+	{
+		char* buf = vlmcsd_strdup(data);
+		char* p = buf;
+		while (p && *p && g_whitelist_count < MAX_ACL_ENTRIES) {
+			char* nl = strchr(p, '\n');
+			char* line = p;
+			if (nl) *nl = 0;
+			while (isspace((unsigned char)*line)) line++;
+			if (*line && *line != '#') {
+				parse_acl_line(line, &g_whitelist[g_whitelist_count]);
+				if (g_whitelist[g_whitelist_count].ip_start != 0)
+					g_whitelist_count++;
+			}
+			p = nl ? nl + 1 : NULL;
 		}
-		line = strtok(NULL, "\n");
+		free(buf);
 	}
-	free(buf);
 	ACL_UNLOCK();
 }
 
@@ -695,18 +704,23 @@ void ckms_acl_set_remote_blacklist(const char* data)
 	if (!data) return;
 	ACL_LOCK();
 	g_blacklist_count = 0;
-	char* buf = vlmcsd_strdup(data);
-	char* line = strtok(buf, "\n");
-	while (line && g_blacklist_count < MAX_ACL_ENTRIES) {
-		while (isspace((unsigned char)*line)) line++;
-		if (*line && *line != '#') {
-			parse_acl_line(line, &g_blacklist[g_blacklist_count]);
-			if (g_blacklist[g_blacklist_count].ip_start != 0)
-				g_blacklist_count++;
+	{
+		char* buf = vlmcsd_strdup(data);
+		char* p = buf;
+		while (p && *p && g_blacklist_count < MAX_ACL_ENTRIES) {
+			char* nl = strchr(p, '\n');
+			char* line = p;
+			if (nl) *nl = 0;
+			while (isspace((unsigned char)*line)) line++;
+			if (*line && *line != '#') {
+				parse_acl_line(line, &g_blacklist[g_blacklist_count]);
+				if (g_blacklist[g_blacklist_count].ip_start != 0)
+					g_blacklist_count++;
+			}
+			p = nl ? nl + 1 : NULL;
 		}
-		line = strtok(NULL, "\n");
+		free(buf);
 	}
-	free(buf);
 	ACL_UNLOCK();
 }
 

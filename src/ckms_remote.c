@@ -261,6 +261,60 @@ static void ckms_make_nonce(char* buf, size_t size)
 	vlmcsd_snprintf(buf, size, "%08lx%08lx", a & 0xFFFFFFFFUL, b & 0xFFFFFFFFUL);
 }
 
+/* Case-insensitive check whether an HTTP header block (headers..headers_end)
+ * contains "Transfer-Encoding: chunked". */
+static int headers_are_chunked(const char* headers, const char* headers_end)
+{
+	const char* p = headers;
+	while (p < headers_end) {
+		const char* eol = strstr(p, "\r\n");
+		if (!eol || eol > headers_end) eol = headers_end;
+		if (eol - p >= 18 && !strncasecmp(p, "transfer-encoding:", 18)) {
+			const char* v = p + 18;
+			while (v < eol && (*v == ' ' || *v == '\t')) v++;
+			if (eol - v >= 7 && !strncasecmp(v, "chunked", 7)) return 1;
+		}
+		if (eol >= headers_end) break;
+		p = eol + 2;
+	}
+	return 0;
+}
+
+/* Decode HTTP chunked transfer encoding in place (body must be NUL terminated). */
+static void decode_chunked_inplace(char* body)
+{
+	char* p = body;
+	char* dst = body;
+	size_t limit = strlen(body);
+
+	while ((size_t)(p - body) < limit) {
+		char* end;
+		long csize = strtol(p, &end, 16);
+		size_t n, avail;
+		if (csize <= 0 || end == p) break;
+		p = end;
+		while (*p && *p != '\n') p++; /* skip optional chunk extension and CRLF */
+		if (*p == '\n') p++;
+		if ((size_t)(p - body) > limit) break;
+		avail = limit - (size_t)(p - body);
+		n = (size_t)csize;
+		if (n > avail) n = avail;
+		memmove(dst, p, n);
+		dst += n;
+		p += n;
+		if (*p == '\r') p++;
+		if (*p == '\n') p++;
+	}
+	*dst = 0;
+}
+
+static void trim_trailing_ws(char* s)
+{
+	size_t len = strlen(s);
+	while (len > 0 && (s[len - 1] == '\r' || s[len - 1] == '\n' || s[len - 1] == ' ' || s[len - 1] == '\t'))
+		s[--len] = 0;
+}
+
 static int http_do(const char* method, const char* url_path, const char* body, char* resp, int resp_size)
 {
 	const char* api_url = ckms_config_get_remote_url();
@@ -415,7 +469,11 @@ static int http_do(const char* method, const char* url_path, const char* body, c
 
 	char* body_start = strstr(rbuf, "\r\n\r\n");
 	if (body_start) {
+		/* Cloudflare/PHP may send chunked responses; decode before parsing */
+		int is_chunked = headers_are_chunked(rbuf, body_start);
 		body_start += 4;
+		if (is_chunked) decode_chunked_inplace(body_start);
+		trim_trailing_ws(body_start);
 		if (resp && resp_size > 0) {
 			int copy = (int)strlen(body_start);
 			if (copy >= resp_size) copy = resp_size - 1;
@@ -477,44 +535,10 @@ static int fetch_url_body(const char* host, const char* path, char* buf, int buf
 	if (!body) return 0;
 	body += 4;
 
-	/* Check for chunked transfer encoding */
-	char* te = buf;
-	int is_chunked = 0;
-	while (te < body) {
-		char* hdr_end = strstr(te, "\r\n");
-		if (!hdr_end) break;
-		if (hdr_end - te > 30 && !strncasecmp(te, "transfer-encoding:", 18)) {
-			if (strstr(te, "chunked")) is_chunked = 1;
-		}
-		te = hdr_end + 2;
-	}
-
-	if (is_chunked) {
-		char* p = body;
-		char* dst = buf;
-		char* dst_end = buf + bufsize - 1;
-		while (p < body + strlen(body)) {
-			char* end;
-			long csize = strtol(p, &end, 16);
-			if (csize <= 0 || end == p) break;
-			p = end;
-			if (*p == '\r') p++;
-			if (*p == '\n') p++;
-			if (csize > dst_end - dst) csize = dst_end - dst;
-			memmove(dst, p, (size_t)csize);
-			dst += csize;
-			p += csize;
-			if (*p == '\r') p++;
-			if (*p == '\n') p++;
-		}
-		*dst = 0;
-	} else {
-		/* Trim trailing whitespace for plain body */
-		char* end = body + strlen(body) - 1;
-		while (end >= body && (*end == '\r' || *end == '\n' || *end == ' ' || *end == '\t')) end--;
-		*(end + 1) = 0;
-		memmove(buf, body, strlen(body) + 1);
-	}
+	/* Decode chunked transfer encoding if present, then trim trailing whitespace */
+	if (headers_are_chunked(buf, body - 4)) decode_chunked_inplace(body);
+	trim_trailing_ws(body);
+	memmove(buf, body, strlen(body) + 1);
 
 	int body_len = (int)strlen(buf);
 	if (body_len > 0 && body_len < bufsize)
@@ -635,12 +659,16 @@ static void send_heartbeat()
 	ccbl_escaped[0] = 0;
 
 	if (ccbl && *ccbl) {
+		/* Manual line splitting (strtok is not thread-safe and the KMS
+		 * connection threads share this process) */
 		char* buf = vlmcsd_strdup(ccbl);
-		char* line = strtok(buf, "\n");
+		char* p = buf;
 		int first = 1;
 		strcat(ccbl_escaped, "[");
-		while (line) {
-			const char* s = line;
+		while (p && *p) {
+			char* nl = strchr(p, '\n');
+			const char* s = p;
+			if (nl) *nl = 0;
 			while (*s && isspace((unsigned char)*s)) s++;
 			if (*s) {
 				char* comma = strchr(s, ',');
@@ -661,7 +689,7 @@ static void send_heartbeat()
 				strcat(ccbl_escaped, "\"");
 				first = 0;
 			}
-			line = strtok(NULL, "\n");
+			p = nl ? nl + 1 : NULL;
 		}
 		strcat(ccbl_escaped, "]");
 		free(buf);

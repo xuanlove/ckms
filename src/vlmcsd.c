@@ -86,6 +86,13 @@
 #include "ckms_acl.h"
 #include "ckms_remote.h"
 
+#if !defined(_WIN32) && (defined(__linux__) || defined(__APPLE__) || defined(__FreeBSD__))
+#define CKMS_HAVE_CRASH_HANDLER 1
+#include <signal.h>
+#include <ucontext.h>
+#include <execinfo.h>
+#endif
+
 #ifndef NO_TAP
 #include "wintap.h"
 #endif
@@ -1035,6 +1042,112 @@ static void childHandler(const int signal)
 #endif // defined(CHILD_HANDLER) || __minix__
 
 
+#if defined(CKMS_HAVE_CRASH_HANDLER)
+/* CKMS: crash diagnostics. Logs signal, fault address, RIP and registers to
+ * stderr and <LogDir>/ckms_crash.log so fatal bugs (e.g. division by zero)
+ * can be pinpointed with addr2line even in production. */
+static void ckms_write_all(int fd, const char* s, size_t len)
+{
+	size_t off = 0;
+	while (off < len) {
+		ssize_t n = write(fd, s + off, len - off);
+		if (n <= 0) break;
+		off += (size_t)n;
+	}
+}
+
+static void ckms_crash_handler(int sig, siginfo_t* si, void* uctx)
+{
+	char msg[768];
+	int len;
+	int fd = -1;
+	unsigned long rip = 0, rsp = 0;
+	unsigned long rax = 0, rdx = 0, rcx = 0, rsi = 0, rdi = 0;
+	const char* log_dir = g_ckms_config.log_dir;
+	char crash_path[600];
+	const char* signame = "UNKNOWN";
+	void* bt[48];
+	int nbt;
+
+	switch (sig) {
+		case SIGSEGV: signame = "SIGSEGV"; break;
+		case SIGFPE:  signame = "SIGFPE"; break;
+		case SIGBUS:  signame = "SIGBUS"; break;
+		case SIGILL:  signame = "SIGILL"; break;
+		case SIGABRT: signame = "SIGABRT"; break;
+	}
+
+#if defined(__x86_64__) && defined(__linux__)
+	{
+		ucontext_t* uc = (ucontext_t*)uctx;
+		greg_t* g = uc->uc_mcontext.gregs;
+		rip = (unsigned long)g[REG_RIP];
+		rsp = (unsigned long)g[REG_RSP];
+		rax = (unsigned long)g[REG_RAX];
+		rdx = (unsigned long)g[REG_RDX];
+		rcx = (unsigned long)g[REG_RCX];
+		rsi = (unsigned long)g[REG_RSI];
+		rdi = (unsigned long)g[REG_RDI];
+	}
+#elif defined(__aarch64__) && defined(__linux__)
+	{
+		ucontext_t* uc = (ucontext_t*)uctx;
+		rip = (unsigned long)uc->uc_mcontext.pc;
+		rsp = (unsigned long)uc->uc_mcontext.sp;
+		rax = (unsigned long)uc->uc_mcontext.regs[0];
+		rdx = (unsigned long)uc->uc_mcontext.regs[1];
+		rcx = (unsigned long)uc->uc_mcontext.regs[2];
+		rsi = (unsigned long)uc->uc_mcontext.regs[3];
+		rdi = (unsigned long)uc->uc_mcontext.regs[4];
+	}
+#endif
+
+	len = vlmcsd_snprintf(msg, sizeof(msg),
+		"\n=== CKMS %s FATAL CRASH: %s (signal %d, si_code=%d) ===\n"
+		"si_addr=%p rip=0x%lx rsp=0x%lx\n"
+		"rax=0x%lx rdx=0x%lx rcx=0x%lx rsi=0x%lx rdi=0x%lx\n"
+		"hint: addr2line -e <ckmsd> -f -C 0x%lx\n",
+		CKMS_VERSION, signame, sig, si ? si->si_code : 0,
+		si ? si->si_addr : (void*)0, rip, rsp,
+		rax, rdx, rcx, rsi, rdi, rip);
+	if (len > 0) {
+		if ((size_t)len >= sizeof(msg)) len = (int)sizeof(msg) - 1;
+		ckms_write_all(STDERR_FILENO, msg, (size_t)len);
+	}
+
+	if (log_dir && *log_dir) {
+		vlmcsd_snprintf(crash_path, sizeof(crash_path), "%s/ckms_crash.log", log_dir);
+		mkdir(log_dir, 0755);
+		fd = open(crash_path, O_WRONLY | O_CREAT | O_APPEND, 0644);
+	}
+	if (fd < 0) fd = open("ckms_crash.log", O_WRONLY | O_CREAT | O_APPEND, 0644);
+	if (fd >= 0 && len > 0) ckms_write_all(fd, msg, (size_t)len);
+
+	nbt = backtrace(bt, (int)(sizeof(bt) / sizeof(bt[0])));
+	backtrace_symbols_fd(bt, nbt, STDERR_FILENO);
+	if (fd >= 0) {
+		backtrace_symbols_fd(bt, nbt, fd);
+		close(fd);
+	}
+
+	_exit(128 + sig);
+}
+
+static void ckms_install_crash_handlers()
+{
+	struct sigaction sa;
+	memset(&sa, 0, sizeof(sa));
+	sa.sa_sigaction = ckms_crash_handler;
+	sa.sa_flags = SA_SIGINFO | SA_NODEFER;
+	sigemptyset(&sa.sa_mask);
+	sigaction(SIGSEGV, &sa, NULL);
+	sigaction(SIGFPE, &sa, NULL);
+	sigaction(SIGBUS, &sa, NULL);
+	sigaction(SIGILL, &sa, NULL);
+	sigaction(SIGABRT, &sa, NULL);
+}
+#endif // CKMS_HAVE_CRASH_HANDLER
+
 static int daemonizeAndSetSignalAction()
 {
 	struct sigaction sa;
@@ -1873,6 +1986,9 @@ int newmain()
 	}
 	ckms_log_init();
 	ckms_acl_init();
+#if defined(CKMS_HAVE_CRASH_HANDLER)
+	ckms_install_crash_handlers();
+#endif
 
 #	ifndef NO_INI_FILE
 

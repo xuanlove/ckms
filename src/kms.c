@@ -284,6 +284,7 @@ static char* itoc(char *const c, const int i, uint_fast8_t digits)
 
 static uint8_t getRandomServerType()
 {
+	if (KmsData->HostBuildCount == 0) return 0;
 #	if defined(USE_MSRPC) || defined(SIMPLE_RPC)
 
 	return rand() % KmsData->HostBuildCount;
@@ -324,7 +325,8 @@ static void generateRandomPid(const int index, char *const szPid, int16_t lang, 
 	strcat(szPid, itoc(numberBuffer, csvlkData->GroupId, 5));
 	strcat(szPid, "-");
 
-	const int keyId = (rand32() % (csvlkData->MaxKeyId - csvlkData->MinKeyId)) + csvlkData->MinKeyId;
+	const DWORD keyRange = csvlkData->MaxKeyId > csvlkData->MinKeyId ? csvlkData->MaxKeyId - csvlkData->MinKeyId : 1;
+	const int keyId = (rand32() % keyRange) + csvlkData->MinKeyId;
 	strcat(szPid, itoc(numberBuffer, keyId / 1000000, 3));
 	strcat(szPid, "-");
 	strcat(szPid, itoc(numberBuffer, keyId % 1000000, 6));
@@ -350,7 +352,13 @@ static void generateRandomPid(const int index, char *const szPid, int16_t lang, 
 	if (maxTime < (time_t)BUILD_TIME) // Just in case the system time is < 10/17/2013 1:00 pm
 		maxTime = (time_t)BUILD_TIME;
 
-	time_t kmsTime = (rand32() % (maxTime - minTime)) + minTime;
+	time_t kmsTime = minTime;
+	if (maxTime > minTime)
+	{
+		uint64_t span = (uint64_t)(maxTime - minTime);
+		if (span > 0xFFFFFFFFULL) span = 0xFFFFFFFFULL; /* rand32() range */
+		kmsTime = (time_t)(rand32() % (DWORD)span) + minTime;
+	}
 	struct tm *pidTime = gmtime(&kmsTime);
 
 	strcat(szPid, itoc(numberBuffer, pidTime->tm_yday + 1, 3));
@@ -365,6 +373,8 @@ static void generateRandomPid(const int index, char *const szPid, int16_t lang, 
 void randomPidInit()
 {
 	uint32_t i;
+
+	if (KmsData->HostBuildCount == 0) return;
 
 	const int16_t lang = Lcid ? Lcid : LcidList[rand() % vlmcsd_countof(LcidList)];
 
@@ -590,13 +600,11 @@ static HRESULT __stdcall CreateResponseBaseCallback(REQUEST* baseRequest, RESPON
 
 	char* ePid;
 	const DWORD minClients = LE32(baseRequest->N_Policy);
-	const DWORD required_clients = minClients < 1 ? 1 : minClients << 1;
+	DWORD required_clients;
 
-	const int32_t index = getProductIndex(&baseRequest->KMSID, KmsData->KmsItemList, KmsData->KmsItemCount, NULL, &ePid);
-
-#	ifndef NO_STRICT_MODES
-
-	if (required_clients > 2000)
+	/* Reject before shifting: values >= 0x80000000 would wrap to a small
+	 * (possibly zero) client count and trigger a modulo-by-zero later. */
+	if (minClients > 1000)
 	{
 #		ifndef NO_LOG
 		logger("Rejecting request with more than 1000 minimum clients (0x8007000D)\n");
@@ -604,6 +612,11 @@ static HRESULT __stdcall CreateResponseBaseCallback(REQUEST* baseRequest, RESPON
 
 		return 0x8007000D;
 	}
+	required_clients = minClients < 1 ? 1 : minClients << 1;
+
+	const int32_t index = getProductIndex(&baseRequest->KMSID, KmsData->KmsItemList, KmsData->KmsItemCount, NULL, &ePid);
+
+#	ifndef NO_STRICT_MODES
 
 	if (CheckClientTime)
 	{
@@ -706,7 +719,11 @@ static HRESULT __stdcall CreateResponseBaseCallback(REQUEST* baseRequest, RESPON
 			if (i >= ClientLists[appIndex].MaxCount)
 			{
 				memcpy(&ClientLists[appIndex].Guid[ClientLists[appIndex].CurrentPosition], &baseRequest->CMID, sizeof(GUID));
-				ClientLists[appIndex].CurrentPosition = (ClientLists[appIndex].CurrentPosition + 1) % (ClientLists[appIndex].MaxCount > MAX_CLIENTS ? MAX_CLIENTS : ClientLists[appIndex].MaxCount);
+				{
+					int_fast16_t ring = ClientLists[appIndex].MaxCount > MAX_CLIENTS ? MAX_CLIENTS : ClientLists[appIndex].MaxCount;
+					if (ring < 1) ring = 1;
+					ClientLists[appIndex].CurrentPosition = (ClientLists[appIndex].CurrentPosition + 1) % ring;
+				}
 				baseResponse->Count = LE32(ClientLists[appIndex].CurrentCount);
 			}
 		}

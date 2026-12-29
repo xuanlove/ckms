@@ -81,7 +81,11 @@ build() {
   cp "$SRC"/*.c "$SRC"/*.h "$bdir/src/"
   cp "$SRC"/GNUmakefile "$bdir/src/"
   echo "=== Building $name ==="
-  ( cd "$bdir/src" && make -j"$JOBS" CC=$cc HAVE_SSL=1 $VER_ARGS \
+  # Keep debug symbols in Linux binaries so crash RIPs can be resolved with
+  # addr2line; Windows binaries stay stripped (PE).
+  STRIP_ARG="STRIP=0"
+  [ -n "$ext" ] && STRIP_ARG=""
+  ( cd "$bdir/src" && make -j"$JOBS" CC=$cc HAVE_SSL=1 $VER_ARGS $STRIP_ARG \
       CFLAGS="-I$ossl/include $extra_cflags" \
       LDFLAGS="-L$ossl/lib -L$ossl/lib64 $extra_ldflags" \
       PROGRAM_NAME=../bin/ckmsd$ext CLIENT_NAME=../bin/ckms$ext 2>&1 | tail -4 )
