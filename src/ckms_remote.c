@@ -7,8 +7,9 @@
 #endif
 #include CONFIG
 
-/* CKMS_HAVE_SSL is controlled by the build system (make HAVE_SSL=1).
- * When undefined, remote management uses plain HTTP only. */
+/* CKMS_HAVE_SSL is controlled by the build system. TLS support is enabled by
+ * default in all builds (HAVE_SSL ?= 1); set HAVE_SSL=0 only to explicitly
+ * build a TLS-less binary (http:// RemoteUrl only). */
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -266,7 +267,7 @@ static int http_do(const char* method, const char* url_path, const char* body, c
 		static int warned_no_tls = 0;
 		if (!warned_no_tls) {
 			warned_no_tls = 1;
-			ckms_log_generic("ERROR: RemoteUrl uses https:// but this binary was built WITHOUT TLS support. Use an http:// URL or rebuild with 'make HAVE_SSL=1' (requires OpenSSL).");
+			ckms_log_generic("ERROR: RemoteUrl uses https:// but this binary was built WITHOUT TLS support (HAVE_SSL=0). Use an http:// URL or rebuild without HAVE_SSL=0 (TLS is enabled by default, requires OpenSSL).");
 		}
 		return -1;
 	}

@@ -58,8 +58,8 @@
 | **Windows** | x64 | Socket / MS RPC | 原生 PE |
 | **Windows** | x86 | Socket | 原生 PE |
 
-> 默认使用内置加密（`CRYPTO=internal`），**零外部依赖**，无需安装 OpenSSL 即可运行。
-> `dist/windows/amd64/` 附带 `libcrypto-3-x64.dll`、`libssl-3-x64.dll`、`libwinpthread-1.dll`，与可执行文件放在同一目录即可。
+> 默认使用内置加密（`CRYPTO=internal`）+ 静态链接 OpenSSL TLS，**零外部依赖**，无需安装 OpenSSL 即可运行，`https://` 开箱即用。
+> `dist/windows/amd64/`（旧构建产物）附带 `libcrypto-3-x64.dll`、`libssl-3-x64.dll`、`libwinpthread-1.dll`，与可执行文件放在同一目录即可。
 
 ---
 
@@ -117,7 +117,7 @@ cscript ospp.vbs /act
 |:---|:---|:---|
 | gcc / clang | 主编译器 | `apt-get install build-essential` |
 | GNU make | 构建工具 | `apt-get install make` |
-| libssl-dev | HTTPS 远程管理（可选） | `apt-get install libssl-dev` |
+| libssl-dev | HTTPS 远程管理 TLS（默认启用，必需） | `apt-get install libssl-dev` |
 | gcc-multilib | i386 交叉编译（可选） | `apt-get install gcc-multilib libc6-dev-i386` |
 | gcc-aarch64-linux-gnu | ARM64 交叉编译（可选） | `apt-get install gcc-aarch64-linux-gnu` |
 | MinGW-w64 | Windows 交叉编译（可选） | `apt-get install gcc-mingw-w64-x86-64 gcc-mingw-w64-i686` |
@@ -141,7 +141,7 @@ cd src && make                        # 输出到 ../bin/
 
 ### 5.3 全平台一键构建
 
-仓库自带 `build-release.sh`，一次生成 5 个平台二进制并输出到 `release/`：
+仓库自带 `build-release.sh`，一次生成 5 个平台二进制并输出到 `release/`（全部内置 TLS，静态链接 OpenSSL，首次运行会自动下载并交叉编译 OpenSSL 3.0.16 静态库到 `/tmp/ossl`）：
 
 ```bash
 ./build-release.sh                    # Linux amd64/i386/arm64 + Windows x64/x86
@@ -151,7 +151,7 @@ cd src && make                        # 输出到 ../bin/
 
 ### 5.4 Docker 多架构构建
 
-`Dockerfile.build` 通过 multi-stage 同时构建多架构静态链接版本，并提供 `export-amd64` / `export-i386` / `export-arm64` 导出阶段：
+`Dockerfile.build` 在容器内运行 `build-release.sh`，同时构建多架构静态链接版本（含 TLS），提供 `export-amd64` / `export-i386` / `export-arm64` / `export-all` 导出阶段：
 
 ```bash
 docker build -f Dockerfile.build --target export-amd64 -o ckms-amd64 .
@@ -164,7 +164,7 @@ docker build -f Dockerfile.build --target export-amd64 -o ckms-amd64 .
 | 选项 | 默认值 | 说明 |
 |:---|:---|:---|
 | `CRYPTO` | `internal` | 加密后端：`internal` / `openssl` / `openssl_with_aes` / `openssl_with_aes_soft` / `windows` / `polarssl` |
-| `HAVE_SSL` | `0` | 启用远程管理 HTTPS（需 OpenSSL）：`make HAVE_SSL=1` |
+| `HAVE_SSL` | `1` | 远程管理 TLS（默认开启，需 OpenSSL）；`HAVE_SSL=0` 仅用于显式关闭 TLS 的特殊场景 |
 | `THREADS` | `1` | 启用 pthreads 线程模型；Anti-CC / 自动封禁 / 远程管理依赖此模式，仅无 pthreads 平台才设 `THREADS=0` |
 | `MAX_THREADS` | `16` | 最大并发连接数 |
 | `USE_MSRPC` | `0` | Windows 下启用 MS RPC 传输（更高兼容性） |
@@ -176,8 +176,7 @@ docker build -f Dockerfile.build --target export-amd64 -o ckms-amd64 .
 **编译示例：**
 
 ```bash
-# 启用 HTTPS 远程管理（需 libssl-dev）
-make HAVE_SSL=1 CRYPTO=openssl
+# 默认即启用 TLS（HAVE_SSL=1，需 libssl-dev）
 
 # 自定义输出名称
 make PROGRAM_NAME=bin/ckmsd CLIENT_NAME=bin/ckms
@@ -416,7 +415,7 @@ chmod -R 755 /var/www/html/ckms/data
 4. 重启 ckmsd 或发送 SIGHUP 热重载
 ```
 
-> **排查离线**：心跳/同步失败会写入日志——`WARNING: Remote POST /api/heartbeat.php -> HTTP 401/403/404 ...`（鉴权/路径问题）、`WARNING: Heartbeat NOT delivered`、`ERROR: ... built WITHOUT TLS support`（https 需 TLS 版）。
+> **排查离线**：心跳/同步失败会写入日志——`WARNING: Remote POST /api/heartbeat.php -> HTTP 401/403/404 ...`（鉴权/路径问题）、`WARNING: Heartbeat NOT delivered`。
 
 ---
 
@@ -429,7 +428,7 @@ chmod -R 755 /var/www/html/ckms/data
 - **修改默认密码**：Web 后台默认密码 `admin123`，部署后立即修改
 - **保护 API Key**：`RemoteApiKey` 等同于服务器身份凭证，切勿泄露
 - **端口管控**：1688 端口暴露公网时，务必启用 Anti-CC 和白名单，防止被滥用
-- **启用 HTTPS**：远程管理走 HTTP 时 API Key 以明文传输，生产环境建议 `make HAVE_SSL=1` 并使用 `https://` 地址
+- **启用 HTTPS**：所有构建默认内置 TLS，直接用 `https://` 作为 `RemoteUrl` 即可（`http://` 下 API Key 为明文传输）
 
 ### ⚠ 数据
 
@@ -438,9 +437,9 @@ chmod -R 755 /var/www/html/ckms/data
 
 ### ⚠ 编译
 
-- **SSL 可选**：默认不启用 SSL，远程管理走纯 HTTP。`RemoteUrl` 为 `https://` 时**必须**使用 TLS 版：`make HAVE_SSL=1`（需 libssl-dev，链接系统 OpenSSL）；未启用 TLS 的二进制遇到 `https://` 不会上报，日志会打印 `ERROR: RemoteUrl uses https:// but this binary was built WITHOUT TLS support`。发布包中的 `ckms-linux_amd64-tls.zip` 即为 TLS 版
-- **i386 编译**：需 `gcc-multilib` + `libc6-dev-i386`，使用 `make CFLAGS=-m32 LDFLAGS=-m32`
-- **MinGW 编译**：原生 PE，不依赖 Cygwin。启用 `HAVE_SSL` 时需额外链接 `-lssl -lcrypto -lcrypt32`
+- **TLS 默认开启**：所有构建默认启用 TLS（`HAVE_SSL=1`），`https://` 开箱即用。本机 `make` 需要 `libssl-dev`；发布包与 `build-release.sh` 使用静态链接的 OpenSSL 3.0.16，零外部运行库依赖。仅当刻意需要无 TLS 二进制时才 `make HAVE_SSL=0`
+- **i386 编译**：需 `gcc-multilib` + `libc6-dev-i386`（或 `gcc-i686-linux-gnu`），使用 `make CFLAGS=-m32 LDFLAGS=-m32`
+- **MinGW 编译**：原生 PE，不依赖 Cygwin。TLS 启用时需额外链接 `-lssl -lcrypto -lcrypt32 -lbcrypt` 等系统库（`build-release.sh` 已自动处理）
 - **MS RPC**：仅 Windows 下可用（`make USE_MSRPC=1`），提供与原生 KMS 更高的兼容性
 
 ### ⚠ 运行

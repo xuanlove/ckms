@@ -63,6 +63,12 @@ CRYPTO ?= internal
 # these features to work. Use THREADS=0 only if your platform has no pthreads.
 THREADS ?= 1
 
+# CKMS: TLS support is enabled by default in ALL builds (requires OpenSSL
+# libssl/libcrypto, e.g. "apt-get install libssl-dev"). This allows https://
+# RemoteUrl URLs without a separate build variant. Set HAVE_SSL=0 only if you
+# deliberately want a TLS-less binary (http:// only).
+HAVE_SSL ?= 1
+
 # use DNS_PARSER=internal if your OS doesn't supply the DNS parser routines
 DNS_PARSER ?= OS
 

@@ -1,33 +1,101 @@
 #!/bin/bash
+# CKMS 全平台发布构建脚本
+#
+# 默认所有平台都内置 TLS（静态链接 OpenSSL，零外部运行库依赖）。
+# 首次运行会自动下载并交叉编译 OpenSSL 3.0.16 静态库到 $OSSL_DIR。
+#
+# 用法: ./build-release.sh
+# 环境变量:
+#   OSSL_DIR   OpenSSL 静态库前缀根目录（默认 /tmp/ossl）
+#   OSSL_VER   OpenSSL 版本（默认 3.0.16）
 set -e
-SRC=/workspace/src
-OUT=/workspace/release
-rm -rf "$OUT"
-mkdir -p "$OUT"
+ROOT="$(cd "$(dirname "$0")" && pwd)"
+SRC="$ROOT/src"
+OUT="$ROOT/release"
+OSSL_DIR="${OSSL_DIR:-/tmp/ossl}"
+OSSL_VER="${OSSL_VER:-3.0.16}"
+OSSL_TARBALL="$OSSL_DIR/openssl-$OSSL_VER.tar.gz"
+OSSL_SRC="$OSSL_DIR/src"
+JOBS=$(nproc 2>/dev/null || echo 2)
 
+rm -rf "$OUT"
+mkdir -p "$OUT" "$OSSL_DIR"
+
+# ---------------------------------------------------------------- OpenSSL
+prepare_ossl() {
+  if [ ! -x "$OSSL_SRC/Configure" ]; then
+    echo "=== Downloading OpenSSL $OSSL_VER ==="
+    curl -sL -o "$OSSL_TARBALL" \
+      "https://github.com/openssl/openssl/releases/download/openssl-$OSSL_VER/openssl-$OSSL_VER.tar.gz" \
+      || curl -sL -o "$OSSL_TARBALL" "https://www.openssl.org/source/openssl-$OSSL_VER.tar.gz"
+    mkdir -p "$OSSL_DIR/src"
+    tar xzf "$OSSL_TARBALL" -C "$OSSL_DIR/src" --strip-components=1
+  fi
+
+  local name=$1 target=$2 prefix=$3
+  [ -f "$OSSL_DIR/$name/include/openssl/ssl.h" ] && return 0
+  echo "=== Building static OpenSSL for $name ($target) ==="
+  local bdir="$OSSL_DIR/b-$name"
+  rm -rf "$bdir"
+  cp -a "$OSSL_SRC" "$bdir"
+  (
+    cd "$bdir"
+    if [ -n "$prefix" ]; then
+      ./Configure "$target" no-shared no-tests --cross-compile-prefix="$prefix" --prefix="$OSSL_DIR/$name" > "$OSSL_DIR/cfg-$name.log" 2>&1
+    else
+      ./Configure "$target" no-shared no-tests --prefix="$OSSL_DIR/$name" > "$OSSL_DIR/cfg-$name.log" 2>&1
+    fi
+    make -j"$JOBS" build_libs > "$OSSL_DIR/build-$name.log" 2>&1
+    make install_dev > "$OSSL_DIR/inst-$name.log" 2>&1
+  )
+  # OpenSSL 把 64 位库装到 lib64；统一拷一份到 lib 方便链接
+  if [ -d "$OSSL_DIR/$name/lib64" ] && [ ! -d "$OSSL_DIR/$name/lib" ]; then
+    cp -a "$OSSL_DIR/$name/lib64" "$OSSL_DIR/$name/lib"
+  fi
+  echo "$name OpenSSL OK"
+}
+
+# ---------------------------------------------------------------- ckmsd/ckms
 build() {
   local name=$1; shift
   local cc=$1; shift
+  local ossl=$1; shift       # OpenSSL 前缀目录（含 include/ 与 lib/）
   local extra_cflags=$1; shift
   local extra_ldflags=$1; shift
-  local ext=$1; shift   # "" for ELF, ".exe" for PE
-  local bdir=/tmp/build-$name
+  local ext=$1; shift        # "" for ELF, ".exe" for PE
+  local bdir="/tmp/build-$name"
   rm -rf "$bdir"; mkdir -p "$bdir/build" "$bdir/bin" "$bdir/src"
   cp "$SRC"/*.c "$SRC"/*.h "$bdir/src/"
   cp "$SRC"/GNUmakefile "$bdir/src/"
   echo "=== Building $name ==="
-  ( cd "$bdir/src" && make -j4 CC=$cc CFLAGS="$extra_cflags" LDFLAGS="$extra_ldflags" \
+  ( cd "$bdir/src" && make -j"$JOBS" CC=$cc HAVE_SSL=1 \
+      CFLAGS="-I$ossl/include $extra_cflags" \
+      LDFLAGS="-L$ossl/lib -L$ossl/lib64 $extra_ldflags" \
       PROGRAM_NAME=../bin/ckmsd$ext CLIENT_NAME=../bin/ckms$ext 2>&1 | tail -4 )
   cp "$bdir/bin/ckmsd$ext" "$OUT/ckmsd-$name$ext"
   cp "$bdir/bin/ckms$ext"   "$OUT/ckms-$name$ext"
   echo "$name OK"
 }
 
-build linux_amd64   gcc                       ""      ""     ""
-build linux_i386    gcc                       "-m32"  "-m32" ""
-build linux_arm64   aarch64-linux-gnu-gcc     ""      ""     ""
-build windows_x64   x86_64-w64-mingw32-gcc    ""      ""     ".exe"
-build windows_x86   i686-w64-mingw32-gcc      ""      ""     ".exe"
+prepare_ossl amd64   linux-x86_64  ""
+prepare_ossl i386    linux-x86     "i686-linux-gnu-"
+prepare_ossl arm64   linux-aarch64 "aarch64-linux-gnu-"
+prepare_ossl mingw64 mingw64       "x86_64-w64-mingw32-"
+prepare_ossl mingw32 mingw         "i686-w64-mingw32-"
+
+# Linux 静态 OpenSSL 需要 -ldl -lpthread 补链
+LDLIBS_LINUX="-ldl -lpthread"
+# MinGW 静态 OpenSSL 需要补充的系统库
+LDLIBS_MINGW="-lws2_32 -lcrypt32 -lbcrypt -lgdi32 -luser32 -ladvapi32 -lole32 -loleaut32"
+
+CC_I386="i686-linux-gnu-gcc"
+command -v "$CC_I386" >/dev/null 2>&1 || CC_I386="gcc"
+
+build linux_amd64   gcc                       "$OSSL_DIR/amd64"   ""           "$LDLIBS_LINUX" ""
+build linux_i386    "$CC_I386"                "$OSSL_DIR/i386"    ""           "$LDLIBS_LINUX" ""
+build linux_arm64   aarch64-linux-gnu-gcc     "$OSSL_DIR/arm64"   ""           "$LDLIBS_LINUX" ""
+build windows_x64   x86_64-w64-mingw32-gcc    "$OSSL_DIR/mingw64" ""           "$LDLIBS_MINGW" ".exe"
+build windows_x86   i686-w64-mingw32-gcc      "$OSSL_DIR/mingw32" ""           "$LDLIBS_MINGW" ".exe"
 
 echo "=== Results ==="
 ls -la "$OUT"
