@@ -47,6 +47,7 @@ typedef struct {
 	int          log_retention_days;
 	int_fast8_t  geo_filter_enabled;
 	char         geo_allow_countries[256];
+	char         geoip_database[512];
 } CkmsConfig;
 
 extern CkmsConfig g_ckms_config;

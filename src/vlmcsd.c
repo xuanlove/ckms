@@ -801,7 +801,7 @@ static BOOL isCkmsConfigKey(const char* s)
 	static const char* const keys[] = {
 		"MaxRequests", "WindowMinutes", "RemoteEnable", "RemoteUrl",
 		"RemoteApiKey", "RemoteIPEnable", "GeoFilterEnable",
-		"GeoAllowCountries", "LogEnabled", "LogRetentionDays", "LogDir"
+		"GeoAllowCountries", "GeoIPDatabase", "LogEnabled", "LogRetentionDays", "LogDir"
 	};
 	unsigned int i;
 	for (i = 0; i < vlmcsd_countof(keys); i++)

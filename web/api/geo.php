@@ -1,10 +1,16 @@
 <?php
 /**
- * CKMS Geo IP Lookup — ip-api.xuanlove.host
+ * CKMS Geo IP Lookup — local MaxMind MMDB database (no external API)
  * GET ?ip=1.1.1.1
+ *
+ * Place a GeoLite2-City/Country or DB-IP Country/City Lite .mmdb file in
+ * web/data/ as geoip.mmdb (or GeoLite2-City.mmdb / GeoLite2-Country.mmdb /
+ * dbip-city-lite.mmdb / dbip-country-lite.mmdb).
  */
 header('Content-Type: application/json; charset=utf-8');
 header('Access-Control-Allow-Origin: *');
+
+require_once __DIR__ . '/_geoip.php';
 
 $ip = isset($_GET['ip']) ? trim($_GET['ip']) : '';
 $p = strpos($ip, ':');
@@ -13,20 +19,17 @@ if (!$ip || !filter_var($ip, FILTER_VALIDATE_IP)) {
     die(json_encode(array('ip' => $ip, 'location' => '-')));
 }
 
-$ctx = stream_context_create(array('http' => array('timeout' => 3, 'header' => "User-Agent: CKMS/1.0\r\n")));
-$data = @file_get_contents("https://ip-api.xuanlove.host/?ip=$ip", false, $ctx);
-
-$loc = '未知';
-if ($data !== false) {
-    $j = json_decode($data, true);
-    if (is_array($j)) {
-        $d = isset($j['data']) && is_array($j['data']) ? $j['data'] : $j;
-        $parts = array();
-        $c = isset($d['country']) ? $d['country'] : (isset($d['Country']) ? $d['Country'] : '');
-        $r = isset($d['province']) ? $d['province'] : (isset($d['region']) ? $d['region'] : (isset($d['Region']) ? $d['Region'] : ''));
-        $ci = isset($d['city']) ? $d['city'] : (isset($d['City']) ? $d['City'] : '');
-        if ($c) $parts[] = $c; if ($r) $parts[] = $r; if ($ci) $parts[] = $ci;
-        $loc = $parts ? implode(' ', $parts) : '未知';
-    }
+$geo = ckms_geoip_lookup($ip);
+if ($geo) {
+    echo json_encode(array(
+        'ip' => $ip,
+        'location' => $geo['location'],
+        'country_code' => $geo['country_code'],
+    ), JSON_UNESCAPED_UNICODE);
+} else {
+    echo json_encode(array(
+        'ip' => $ip,
+        'location' => '未知',
+        'country_code' => '',
+    ), JSON_UNESCAPED_UNICODE);
 }
-echo json_encode(array('ip' => $ip, 'location' => $loc), JSON_UNESCAPED_UNICODE);

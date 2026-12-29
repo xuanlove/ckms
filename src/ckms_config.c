@@ -57,6 +57,7 @@ void ckms_config_init()
 	g_ckms_config.remote_ip_enabled = 0;
 	g_ckms_config.geo_filter_enabled = 0;
 	g_ckms_config.geo_allow_countries[0] = 0;
+	g_ckms_config.geoip_database[0] = 0;
 	g_ckms_config.log_enabled = 1;
 	g_ckms_config.log_retention_days = 30;
 	vlmcsd_snprintf(g_ckms_config.log_dir, sizeof(g_ckms_config.log_dir), "Log");
@@ -108,6 +109,8 @@ int ckms_config_load(const char* ini_file)
 				g_ckms_config.geo_filter_enabled = str_to_bool(value, 0);
 			else if (!strcasecmp(key, "GeoAllowCountries"))
 				vlmcsd_snprintf(g_ckms_config.geo_allow_countries, sizeof(g_ckms_config.geo_allow_countries), "%s", value);
+			else if (!strcasecmp(key, "GeoIPDatabase"))
+				vlmcsd_snprintf(g_ckms_config.geoip_database, sizeof(g_ckms_config.geoip_database), "%s", value);
 			else if (!strcasecmp(key, "LogEnabled"))
 				g_ckms_config.log_enabled = str_to_bool(value, 1);
 			else if (!strcasecmp(key, "LogDir"))

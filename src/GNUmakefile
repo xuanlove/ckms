@@ -399,7 +399,7 @@ SRCS = crypto.c kms.c endian.c output.c shared_globals.c helpers.c
 HEADERS = $(CONFIG) types.h rpc.h vlmcsd.h endian.h crypto.h kms.h network.h output.h shared_globals.h vlmcs.h helpers.h kmsdata.h
 DEPS = $(patsubst %,../build/%,$(MULTI_SRCS:.c=.d))
 
-VLMCSD_SRCS = vlmcsd.c kmsdata.c $(SRCS) ckms_config.c ckms_log.c ckms_acl.c ckms_service.c ckms_remote.c ckms_dns.c
+VLMCSD_SRCS = vlmcsd.c kmsdata.c $(SRCS) ckms_config.c ckms_log.c ckms_acl.c ckms_service.c ckms_remote.c ckms_dns.c ckms_geoip.c
 VLMCSD_OBJS = $(patsubst %,../build/%,$(VLMCSD_SRCS:.c=.o))
 
 VLMCS_SRCS = vlmcs.c kmsdata-full.c $(SRCS) ckms_dns.c

@@ -16,7 +16,7 @@
 #include "ckms_acl.h"
 #include "ckms_config.h"
 #include "ckms_log.h"
-#include "ckms_dns.h"
+#include "ckms_geoip.h"
 #include "helpers.h"
 
 #ifndef _WIN32
@@ -299,128 +299,25 @@ static void clean_expired_entries()
 	}
 }
 
-static int geo_query_country(const char* ip_str, char* country, int country_size)
-{
-#ifdef _WIN32
-	SOCKET sock = socket(AF_INET, SOCK_STREAM, 0);
-	if (sock == INVALID_SOCKET) return 0;
-#else
-	int sock = socket(AF_INET, SOCK_STREAM, 0);
-	if (sock < 0) return 0;
-#endif
-
-	uint32_t ip_addr = 0;
-	if (!ckms_resolve_ipv4("ip-api.xuanlove.host", &ip_addr)) {
-#ifdef _WIN32
-		closesocket(sock);
-#else
-		close(sock);
-#endif
-		return 0;
-	}
-
-	struct sockaddr_in addr;
-	memset(&addr, 0, sizeof(addr));
-	addr.sin_family = AF_INET;
-	addr.sin_port = htons(80);
-	addr.sin_addr.s_addr = ip_addr;
-
-	struct timeval tv = {2, 0};
-	setsockopt(sock, SOL_SOCKET, SO_RCVTIMEO, (void*)&tv, sizeof(tv));
-	setsockopt(sock, SOL_SOCKET, SO_SNDTIMEO, (void*)&tv, sizeof(tv));
-
-	if (connect(sock, (struct sockaddr*)&addr, sizeof(addr)) != 0) {
-#ifdef _WIN32
-		closesocket(sock);
-#else
-		close(sock);
-#endif
-		return 0;
-	}
-
-	char req[512];
-	int req_len = vlmcsd_snprintf(req, sizeof(req),
-		"GET /?ip=%s HTTP/1.0\r\nHost: ip-api.xuanlove.host\r\nUser-Agent: CKMS/1.0\r\nConnection: close\r\n\r\n", ip_str);
-	if (send(sock, req, req_len, 0) != req_len) {
-#ifdef _WIN32
-		closesocket(sock);
-#else
-		close(sock);
-#endif
-		return 0;
-	}
-
-	char buf[8192]; int total = 0;
-	while (total < 8191) { int n = recv(sock, buf + total, 8191 - total, 0); if (n <= 0) break; total += n; }
-	buf[total] = 0;
-#ifdef _WIN32
-	closesocket(sock);
-#else
-	close(sock);
-#endif
-
-	char* body = strstr(buf, "\r\n\r\n");
-	if (!body) return 0;
-	body += 4;
-
-	/* Decode chunked transfer encoding if present */
-	{
-		char* te = buf;
-		while (te < body) {
-			char* hdr_end = strstr(te, "\r\n");
-			if (!hdr_end) break;
-			if (hdr_end - te >= 18 && !strncasecmp(te, "transfer-encoding:", 18)) {
-				if (strstr(te, "chunked")) {
-					char chunked_buf[8192];
-					char* p = body;
-					char* dst = chunked_buf;
-					char* dst_end = chunked_buf + sizeof(chunked_buf) - 1;
-					while (p < body + strlen(body)) {
-						char* end;
-						long csize = strtol(p, &end, 16);
-						if (csize <= 0 || end == p) break;
-						p = end;
-						if (*p == '\r') p++;
-						if (*p == '\n') p++;
-						if (csize > dst_end - dst) csize = dst_end - dst;
-						memmove(dst, p, (size_t)csize);
-						dst += csize;
-						p += csize;
-						if (*p == '\r') p++;
-						if (*p == '\n') p++;
-					}
-					*dst = 0;
-					memmove(body - 4, buf, body - buf);
-					size_t hdr_len = body - buf;
-					memmove(buf + hdr_len, chunked_buf, strlen(chunked_buf) + 1);
-					body = buf + hdr_len;
-				}
-				break;
-			}
-			te = hdr_end + 2;
-		}
-	}
-
-	/* Extract country_code from JSON: "country_code":"XX" */
-	char* cc = strstr(body, "\"country_code\"");
-	if (!cc) return 0;
-	cc = strchr(cc, ':');
-	if (!cc) return 0;
-	cc++;
-	while (*cc && (*cc == ' ' || *cc == '"')) cc++;
-	int i = 0;
-	while (*cc && *cc != '"' && *cc != ',' && i < country_size - 1) { country[i++] = *cc; cc++; }
-	country[i] = 0;
-	return i;
-}
-
 /* Returns 1 and fills country_out on success, 0 on failure.
- * Takes ACL_LOCK internally and never holds it across network I/O. */
+ * Uses the local MMDB GeoIP database (no external HTTP API).
+ * Takes ACL_LOCK internally; database lookups do not hold the ACL lock. */
 static int geo_get_country(const char* ip_str, char* country_out, int out_size)
 {
 	uint32_t ip_int = ip_to_uint32(ip_str);
 	time_t now = time(NULL);
 	int found = 0;
+
+	if (ip_int == 0) return 0;
+
+	if (!ckms_geoip_is_ready()) {
+		static int warned_missing_db = 0;
+		if (!warned_missing_db) {
+			warned_missing_db = 1;
+			ckms_log_generic("WARNING: GeoIP filter is enabled but no local GeoIP database is loaded (set GeoIPDatabase=/path/to/GeoLite2-Country.mmdb or place geoip.mmdb in the working directory); non-whitelisted clients will be blocked");
+		}
+		return 0;
+	}
 
 	/* Cache lookup */
 	ACL_LOCK();
@@ -442,10 +339,10 @@ static int geo_get_country(const char* ip_str, char* country_out, int out_size)
 	ACL_UNLOCK();
 	if (found) return 1;
 
-	/* Query API without holding the ACL lock */
+	/* Query local database without holding the ACL lock */
 	{
 		char country[8] = {0};
-		if (geo_query_country(ip_str, country, sizeof(country)) > 0) {
+		if (ckms_geoip_lookup_country(htonl(ip_int), country, sizeof(country))) {
 			ACL_LOCK();
 			if (g_geo_cache_count < MAX_GEO_CACHE) {
 				g_geo_cache[g_geo_cache_count].ip = ip_int;
@@ -528,6 +425,11 @@ static void check_anomaly(const char* ip_str)
 
 void ckms_acl_init()
 {
+	ckms_geoip_init(g_ckms_config.geoip_database);
+	if (g_ckms_config.geo_filter_enabled && !ckms_geoip_is_ready()) {
+		ckms_log_generic("WARNING: GeoIP filter is enabled but no local GeoIP database is available (set GeoIPDatabase=/path/to/GeoLite2-Country.mmdb or place geoip.mmdb in the working directory); non-whitelisted clients will be blocked");
+	}
+
 	ACL_LOCK();
 	memset(g_whitelist, 0, sizeof(g_whitelist));
 	memset(g_blacklist, 0, sizeof(g_blacklist));
