@@ -116,11 +116,32 @@ static int windows_install_service()
 					fprintf(def_f, "RemoteIPEnable=false\n");
 					fprintf(def_f, "GeoFilterEnable=false\n");
 					fprintf(def_f, "GeoAllowCountries=\n");
+					fprintf(def_f, "GeoIPDatabase=\n");
 					fprintf(def_f, "LogEnabled=true\n");
 					fprintf(def_f, "LogRetentionDays=30\n");
 					fprintf(def_f, "LogDir=C:\\ckmsd\\Log\n");
 					fclose(def_f);
 					printf("Created default %s\n", cfg_dst);
+				}
+			}
+		}
+	}
+
+	/* Copy bundled GeoIP database if present next to the binary */
+	{
+		char exe_dir[MAX_PATH], db_src[MAX_PATH + 32];
+		strncpy(exe_dir, exe_path, MAX_PATH);
+		exe_dir[MAX_PATH - 1] = 0;
+		{
+			char* last_bs = strrchr(exe_dir, '\\');
+			if (last_bs) {
+				*last_bs = 0;
+				snprintf(db_src, sizeof(db_src), "%s\\Merged-IP.mmdb", exe_dir);
+				FILE* df = fopen(db_src, "rb");
+				if (df) {
+					fclose(df);
+					if (CopyFileA(db_src, "C:\\ckmsd\\Merged-IP.mmdb", FALSE))
+						printf("Copied GeoIP database to C:\\ckmsd\\Merged-IP.mmdb\n");
 				}
 			}
 		}
@@ -289,11 +310,31 @@ static int linux_install_service()
 					fprintf(def_f, "RemoteIPEnable=false\n");
 					fprintf(def_f, "GeoFilterEnable=false\n");
 					fprintf(def_f, "GeoAllowCountries=\n");
+					fprintf(def_f, "GeoIPDatabase=\n");
 					fprintf(def_f, "LogEnabled=true\n");
 					fprintf(def_f, "LogRetentionDays=30\n");
 					fprintf(def_f, "LogDir=/opt/ckmsd/Log\n");
 					fclose(def_f);
 					printf("Created default %s\n", config_dst);
+				}
+			}
+		}
+	}
+
+	/* Copy bundled GeoIP database if it exists next to the binary */
+	{
+		char exe_dir[PATH_MAX], db_src[PATH_MAX + 32];
+		snprintf(exe_dir, sizeof(exe_dir), "%s", exe_path);
+		{
+			char* last_slash = strrchr(exe_dir, '/');
+			if (last_slash) {
+				*last_slash = 0;
+				snprintf(db_src, sizeof(db_src), "%s/Merged-IP.mmdb", exe_dir);
+				if (access(db_src, R_OK) == 0) {
+					snprintf(cmd, sizeof(cmd), "cp -f \"%s\" /opt/ckmsd/Merged-IP.mmdb", db_src);
+					system(cmd);
+					chmod("/opt/ckmsd/Merged-IP.mmdb", 0644);
+					printf("Copied GeoIP database to /opt/ckmsd/Merged-IP.mmdb\n");
 				}
 			}
 		}

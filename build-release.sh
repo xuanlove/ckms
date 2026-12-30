@@ -3,11 +3,15 @@
 #
 # 默认所有平台都内置 TLS（静态链接 OpenSSL，零外部运行库依赖）。
 # 首次运行会自动下载并交叉编译 OpenSSL 3.0.16 静态库到 $OSSL_DIR。
+# 同时下载离线 GeoIP 数据库 Merged-IP.mmdb（NetworkCats/Merged-IP-Data）
+# 并打入各平台发布包（ckms-<平台>.zip）。
 #
 # 用法: ./build-release.sh
 # 环境变量:
 #   OSSL_DIR   OpenSSL 静态库前缀根目录（默认 /tmp/ossl）
 #   OSSL_VER   OpenSSL 版本（默认 3.0.16）
+#   GEOIP_DIR  离线 GeoIP 数据库缓存目录（默认 /tmp/ckms-geoip）
+#   GEOIP_URL  Merged-IP.mmdb 下载地址
 set -e
 ROOT="$(cd "$(dirname "$0")" && pwd)"
 SRC="$ROOT/src"
@@ -16,6 +20,8 @@ OSSL_DIR="${OSSL_DIR:-/tmp/ossl}"
 OSSL_VER="${OSSL_VER:-3.0.16}"
 OSSL_TARBALL="$OSSL_DIR/openssl-$OSSL_VER.tar.gz"
 OSSL_SRC="$OSSL_DIR/src"
+GEOIP_DIR="${GEOIP_DIR:-/tmp/ckms-geoip}"
+GEOIP_URL="${GEOIP_URL:-https://github.com/NetworkCats/Merged-IP-Data/releases/latest/download/Merged-IP.mmdb}"
 JOBS=$(nproc 2>/dev/null || echo 2)
 
 # 发布版本号：优先环境变量 VERSION；其次在干净的源码树上取 git tag/描述；
@@ -116,6 +122,45 @@ build linux_arm64   aarch64-linux-gnu-gcc     "$OSSL_DIR/arm64"   ""           "
 build windows_x64   x86_64-w64-mingw32-gcc    "$OSSL_DIR/mingw64" ""           "$LDLIBS_MINGW" ".exe"
 build windows_x86   i686-w64-mingw32-gcc      "$OSSL_DIR/mingw32" ""           "$LDLIBS_MINGW" ".exe"
 
+# ---------------------------------------------------------------- GeoIP DB
+prepare_geoip() {
+  mkdir -p "$GEOIP_DIR"
+  if [ ! -s "$GEOIP_DIR/Merged-IP.mmdb" ]; then
+    echo "=== Downloading Merged-IP.mmdb ==="
+    curl -fsSL --retry 3 -o "$GEOIP_DIR/Merged-IP.mmdb.part" "$GEOIP_URL"
+    mv "$GEOIP_DIR/Merged-IP.mmdb.part" "$GEOIP_DIR/Merged-IP.mmdb"
+  fi
+  cp "$GEOIP_DIR/Merged-IP.mmdb" "$OUT/Merged-IP.mmdb"
+  echo "GeoIP database OK: $(du -h "$OUT/Merged-IP.mmdb" | cut -f1)"
+}
+prepare_geoip
+
+# ---------------------------------------------------------------- packages
+package() {
+  local name=$1 ext=$2
+  local tmp="/tmp/relpkg-$$"
+  local dir="$tmp/ckms-$name"
+  rm -rf "$tmp"
+  mkdir -p "$dir"
+  cp "$OUT/ckmsd-$name$ext" "$dir/ckmsd$ext"
+  cp "$OUT/ckms-$name$ext"  "$dir/ckms$ext"
+  [ -f "$ROOT/config.ini" ] && cp "$ROOT/config.ini" "$dir/config.ini"
+  [ -f "$ROOT/README.md" ] && cp "$ROOT/README.md" "$dir/README.md"
+  cp "$OUT/Merged-IP.mmdb" "$dir/Merged-IP.mmdb"
+  ( cd "$tmp" && zip -qr "$OUT/ckms-$name.zip" "ckms-$name" )
+  rm -rf "$tmp"
+  echo "Packaged ckms-$name.zip"
+}
+if command -v zip >/dev/null 2>&1; then
+  package linux_amd64 ""
+  package linux_i386  ""
+  package linux_arm64 ""
+  package windows_x64 ".exe"
+  package windows_x86 ".exe"
+else
+  echo "zip not found, skipping package creation"
+fi
+
 echo "=== Results ==="
 ls -la "$OUT"
-file "$OUT"/*
+file "$OUT"/ckmsd-* "$OUT"/ckms-* 2>/dev/null | grep -v '\.zip' || true

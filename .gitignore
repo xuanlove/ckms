@@ -10,3 +10,7 @@ src/VisualStudio-Linux-Remote/
 *.html
 *.pdf
 *.txt
+
+# Large release artifacts (uploaded to GitHub Releases; database bundled in zips)
+release/*.zip
+release/Merged-IP.mmdb

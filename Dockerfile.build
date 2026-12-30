@@ -18,20 +18,24 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 
 WORKDIR /ckms
 COPY src ./src
+COPY config.ini README.md ./
 COPY build-release.sh ./
 RUN bash build-release.sh
 
 FROM scratch AS export-amd64
 COPY --from=builder /ckms/release/ckmsd-linux_amd64 /ckmsd
 COPY --from=builder /ckms/release/ckms-linux_amd64 /ckms
+COPY --from=builder /ckms/release/Merged-IP.mmdb /Merged-IP.mmdb
 
 FROM scratch AS export-i386
 COPY --from=builder /ckms/release/ckmsd-linux_i386 /ckmsd
 COPY --from=builder /ckms/release/ckms-linux_i386 /ckms
+COPY --from=builder /ckms/release/Merged-IP.mmdb /Merged-IP.mmdb
 
 FROM scratch AS export-arm64
 COPY --from=builder /ckms/release/ckmsd-linux_arm64 /ckmsd
 COPY --from=builder /ckms/release/ckms-linux_arm64 /ckms
+COPY --from=builder /ckms/release/Merged-IP.mmdb /Merged-IP.mmdb
 
 FROM scratch AS export-all
 COPY --from=builder /ckms/release/ /

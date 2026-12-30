@@ -535,6 +535,7 @@ int ckms_geoip_init(const char* db_path)
 {
 	static const char* const defaults[] = {
 		"geoip.mmdb",
+		"Merged-IP.mmdb",
 		"GeoLite2-City.mmdb",
 		"GeoLite2-Country.mmdb",
 		"dbip-city-lite.mmdb",

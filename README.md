@@ -142,7 +142,7 @@ cd src && make                        # 输出到 ../bin/
 
 ### 5.3 全平台一键构建
 
-仓库自带 `build-release.sh`，一次生成 5 个平台二进制并输出到 `release/`（全部内置 TLS，静态链接 OpenSSL；Linux 版本使用 `-static -no-pie` 全静态链接 glibc，兼容 CentOS 7 / glibc 2.17 等旧系统；首次运行会自动下载并交叉编译 OpenSSL 3.0.16 静态库到 `/tmp/ossl`）：
+仓库自带 `build-release.sh`，一次生成 5 个平台二进制并输出到 `release/`（全部内置 TLS，静态链接 OpenSSL；Linux 版本使用 `-static -no-pie` 全静态链接 glibc，兼容 CentOS 7 / glibc 2.17 等旧系统；首次运行会自动下载并交叉编译 OpenSSL 3.0.16 静态库到 `/tmp/ossl`；同时下载离线 GeoIP 数据库 `Merged-IP.mmdb` 并自动生成内含该库的 `ckms-<平台>.zip` 发布包）：
 
 ```bash
 ./build-release.sh                    # Linux amd64/i386/arm64 + Windows x64/x86
@@ -228,8 +228,9 @@ RemoteIPEnable=false            ; 启用后通过探针获取真实公网 IP（N
 GeoFilterEnable=false           ; 启用按国家码过滤
 GeoAllowCountries=              ; 允许的国家码，逗号分隔，如 CN,US,JP
 GeoIPDatabase=                  ; 本地 MMDB 路径；留空则自动查找工作目录下 geoip.mmdb /
-                                ; GeoLite2-City.mmdb / GeoLite2-Country.mmdb /
-                                ; dbip-city-lite.mmdb / dbip-country-lite.mmdb
+                                ; Merged-IP.mmdb（发布包内置）/ GeoLite2-City.mmdb /
+                                ; GeoLite2-Country.mmdb / dbip-city-lite.mmdb /
+                                ; dbip-country-lite.mmdb
 
 ; ===============================
 ;  日志
@@ -390,17 +391,19 @@ chmod -R 755 /var/www/html/ckms/data
 
 ### 8.5 GeoIP 本地数据库
 
-Web 后台的 IP 归属地展示与服务端 GeoIP 过滤均改用**本地 MMDB 数据库**（MaxMind 格式），不再请求任何外部 HTTP 接口：
+Web 后台的 IP 归属地展示与服务端 GeoIP 过滤均使用**本地 MMDB 数据库**，不再请求任何外部 HTTP 接口。默认采用并**内置** [NetworkCats/Merged-IP-Data](https://github.com/NetworkCats/Merged-IP-Data) 的 `Merged-IP.mmdb`（含国家/省市中文名、ASN、代理/CDN 等合并数据）：
 
 | 程序 | 数据库位置 |
 |:---|:---|
-| Web（`api/geo.php`） | 放到 `web/data/geoip.mmdb`（也支持 `GeoLite2-City.mmdb` / `GeoLite2-Country.mmdb` / `dbip-city-lite.mmdb` / `dbip-country-lite.mmdb`） |
-| 服务端（`ckmsd`） | `config.ini` 中设置 `GeoIPDatabase=/opt/ckmsd/GeoLite2-Country.mmdb`；留空则自动查找工作目录下同名文件 |
+| 发布包 | 各平台 `ckms-<平台>.zip` 已内置 `Merged-IP.mmdb`；`ckmsd install` 会自动复制到 `/opt/ckmsd/Merged-IP.mmdb`（Windows 为 `C:\ckmsd\Merged-IP.mmdb`） |
+| 服务端（`ckmsd`） | 工作目录下的 `Merged-IP.mmdb` 自动加载；也可在 `config.ini` 设置 `GeoIPDatabase=/path/to/xxx.mmdb` |
+| Web（`api/geo.php`） | 将 `Merged-IP.mmdb` 复制到 `web/data/Merged-IP.mmdb`（或重命名为 `web/data/geoip.mmdb`） |
 
-- **支持格式**：MaxMind MMDB（`GeoLite2-City.mmdb` / `GeoLite2-Country.mmdb`、DB-IP `dbip-city-lite.mmdb` / `dbip-country-lite.mmdb`）
-- **Web 展示**：优先中文（`zh-CN`），无中文时回退英文，展示「国家 省 城市」（Country 版数据库仅显示国家）
+- **自动查找顺序**：`geoip.mmdb`、`Merged-IP.mmdb`、`GeoLite2-City.mmdb`、`GeoLite2-Country.mmdb`、`dbip-city-lite.mmdb`、`dbip-country-lite.mmdb`
+- **支持格式**：任意 MaxMind MMDB（`Merged-IP.mmdb`、GeoLite2 Country/City、DB-IP Country/City Lite）
+- **Web 展示**：优先中文（`zh-CN`），无中文时回退英文，展示「国家 省 城市」
 - **服务端过滤**：仅读取 ISO 国家码（`country.iso_code`，无则取 `registered_country`），用于 `GeoAllowCountries` 比对；数据库缺失时记录告警并按失败关闭策略拦截非白名单客户端
-- **数据库下载**：可使用免费免注册的 [DB-IP Lite](https://db-ip.com/db/lite.php)（CC BY 4.0），或自行获取 MaxMind GeoLite2 数据库
+- **数据许可**：`Merged-IP.mmdb` 由 NetworkCats/Merged-IP-Data 合并生成（项目 MIT），其数据源包含 GeoLite2 / IPinfo Lite（CC BY-SA 4.0）、DB-IP / GeoNames（CC BY 4.0）等，分发时请遵守对应许可并保留署名
 
 ---
 
@@ -433,7 +436,7 @@ Web 后台的 IP 归属地展示与服务端 GeoIP 过滤均改用**本地 MMDB 
 4. 重启 ckmsd 或发送 SIGHUP 热重载
 ```
 
-> **排查离线**：启用 `RemoteEnable=true` 且 `LogEnabled=true` 后，启动日志会打印 `CKMS v1.4.8 startup: config_loaded=1 remote_enabled=1 url=... tls=built-in`；随后每 120 秒心跳、600 秒同步。若 `remote_enabled=0`，请检查 `config.ini` 中 `RemoteEnable` 是否为 `true`。
+> **排查离线**：启用 `RemoteEnable=true` 且 `LogEnabled=true` 后，启动日志会打印 `CKMS v1.4.9 startup: config_loaded=1 remote_enabled=1 url=... tls=built-in`；随后每 120 秒心跳、600 秒同步。若 `remote_enabled=0`，请检查 `config.ini` 中 `RemoteEnable` 是否为 `true`。
 > **域名解析**：为避免静态二进制经 glibc `getaddrinfo` 触发系统 NSS 模块 dlopen（会引入第二套 libc 导致崩溃），`RemoteUrl` 与 `RemoteIPEnable` 探测域名的解析已绕开 NSS：仅使用数字 IP、`/etc/hosts` 与 `/etc/resolv.conf` 配置的 DNS 服务器（支持 IPv4/IPv6 nameserver 与 search 域）。仅能通过 NSS 模块解析的名称（如 mDNS `.local`、企业 NSS）请写入 `/etc/hosts` 或直接使用 IP。
 > **崩溃诊断**：若进程异常退出（如 `Floating point exception` / `Segmentation fault`），`<LogDir>/ckms_crash.log`（默认 `Log/ckms_crash.log`）与 stderr 会记录 `=== CKMS ... FATAL CRASH ... ===`，包含信号、故障地址与 `rip` 寄存器；用 `addr2line -e ckmsd -f -C 0x<rip>` 可定位到具体源码行。
 > 常见日志线索：`ERROR: Remote: cannot resolve host ...`（DNS）、`ERROR: Remote: cannot connect to ...`（网络/端口）、`ERROR: Remote TLS handshake ... failed`（TLS）、`WARNING: Remote POST /api/heartbeat.php -> HTTP 401/403/404 ...`（时间偏差/Key/路径）、`WARNING: Heartbeat NOT delivered`（心跳未送达）。
@@ -551,7 +554,7 @@ ckms/
 ├── ckms_dist/                    # 预编译多平台二进制（动态）
 ├── ckms_dist_static/             # 预编译静态链接版本
 ├── dist/                         # 打包输出（含 Windows DLL）
-├── release/                      # 发布构建产物（5 平台 + zip）
+├── release/                      # 发布构建产物（5 平台 + zip + 内置 Merged-IP.mmdb）
 ├── config.ini                    # CKMS 默认配置
 ├── GNUmakefile                   # 主构建入口
 ├── Makefile                      # BSD make 兼容包装

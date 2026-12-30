@@ -5,7 +5,7 @@
  * No external HTTP API is used.
  *
  * Database lookup order in web/data/:
- *   geoip.mmdb, GeoLite2-City.mmdb, GeoLite2-Country.mmdb,
+ *   geoip.mmdb, Merged-IP.mmdb, GeoLite2-City.mmdb, GeoLite2-Country.mmdb,
  *   dbip-city-lite.mmdb, dbip-country-lite.mmdb
  */
 
@@ -394,6 +394,7 @@ function ckms_geoip_db_path()
     $dir = __DIR__ . '/../data';
     $names = array(
         'geoip.mmdb',
+        'Merged-IP.mmdb',
         'GeoLite2-City.mmdb',
         'GeoLite2-Country.mmdb',
         'dbip-city-lite.mmdb',
