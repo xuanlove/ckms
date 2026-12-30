@@ -50,22 +50,53 @@ function getAgo(s) {
 }
 function esc(t) { return String(t).replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;").replace(/'/g,"&#39;"); }
 
-function loadGeo() {
-    var cells = document.querySelectorAll(".geo-cell");
-    cells.forEach(function(cell) {
-        var ip = (cell.getAttribute("data-ip") || ""), m = ip.match(/^([\d.]+)/);
-        if (m) ip = m[1];
-        if (!ip) { cell.textContent = "-"; return; }
-        if (geoCache[ip]) { cell.textContent = geoCache[ip]; return; }
-        cell.textContent = "...";
-        fetch("api/geo.php?ip=" + encodeURIComponent(ip)).then(function(r){return r.json()}).then(function(g) {
-            var t = g.location || "未知";
-            cell.textContent = t; geoCache[ip] = t;
-        }).catch(function() { cell.textContent = "-"; });
+function fillGeoBatch(root) {
+    if (!root) return;
+    var spans = root.querySelectorAll(".geo[data-ip]");
+    var missing = {}, list = [];
+    spans.forEach(function(sp) {
+        var ip = sp.getAttribute("data-ip");
+        if (!ip) return;
+        if (geoCache[ip]) { sp.textContent = geoCache[ip]; return; }
+        if (!missing[ip]) { missing[ip] = true; list.push(ip); }
+        sp.textContent = "...";
     });
+    if (!list.length) return;
+    function apply() {
+        root.querySelectorAll(".geo[data-ip]").forEach(function(sp) {
+            var ip = sp.getAttribute("data-ip");
+            if (missing[ip] && geoCache[ip]) sp.textContent = geoCache[ip];
+        });
+    }
+    for (var i = 0; i < list.length; i += 120) {
+        (function(chunk) {
+            fetch("api/geo.php?ip=" + encodeURIComponent(chunk.join(","))).then(function(r){return r.json()}).then(function(g) {
+                var res = (g && g.results) ? g.results : {};
+                chunk.forEach(function(ip) {
+                    geoCache[ip] = (res[ip] && res[ip].location) ? res[ip].location : "未知";
+                });
+                apply();
+            }).catch(function() {
+                chunk.forEach(function(ip) { if (!geoCache[ip]) geoCache[ip] = "未知"; });
+                apply();
+            });
+        })(list.slice(i, i + 120));
+    }
 }
 
 function showBlocked(idx) {
+    if (typeof blockedData[idx] !== "undefined") { renderBlocked(idx); return; }
+    document.getElementById("blkTitle").textContent = "封禁IP列表";
+    document.getElementById("blkList").innerHTML = '<div style="color:#888;padding:12px">加载中...</div>';
+    document.getElementById("blkModal").classList.add("show");
+    fetch("api/blocked.php?idx=" + idx).then(function(r){ return r.json(); }).then(function(d) {
+        blockedData[idx] = d.blocked_ips || [];
+        renderBlocked(idx);
+    }).catch(function() {
+        document.getElementById("blkList").innerHTML = '<div style="color:#e94560;padding:12px">加载失败</div>';
+    });
+}
+function renderBlocked(idx) {
     var blk = blockedData[idx] || [];
     document.getElementById("blkTitle").textContent = "封禁IP列表 (" + blk.length + ")";
     var html = "";
@@ -73,13 +104,18 @@ function showBlocked(idx) {
         html = '<div style="color:#888;padding:12px">暂无封禁</div>';
     } else {
         blk.forEach(function(ip) {
+            var pure = String(ip).replace(/:.*/, "").split("<")[0].trim();
+            var m = pure.match(/^(\d{1,3}(?:\.\d{1,3}){3})/);
+            var q = m ? m[1] : "";
+            var t = q ? (geoCache[q] ? esc(geoCache[q]) : "...") : "-";
             html += '<div class="modal-row">' +
                     '<span class="ip" onclick="lookupGeoIP(this)">' + esc(ip) + '</span>' +
-                    '<span class="geo"></span></div>';
+                    '<span class="geo" data-ip="' + esc(q) + '">' + t + '</span></div>';
         });
     }
     document.getElementById("blkList").innerHTML = html;
     document.getElementById("blkModal").classList.add("show");
+    fillGeoBatch(document.getElementById("blkList"));
 }
 function closeModal() { document.getElementById("blkModal").classList.remove("show"); }
 
@@ -98,7 +134,7 @@ function lookupGeoIP(el) {
 }
 
 function fetchStatus() {
-    fetch("api/status.php").then(function(r) {
+    fetch("api/status.php?light=1").then(function(r) {
         if (!r.ok) throw new Error("HTTP " + r.status);
         return r.json();
     }).then(renderStatus).catch(function() {
@@ -122,7 +158,6 @@ function renderStatus(data) {
     } else {
         var rows = "";
         servers.forEach(function(s, i) {
-            blockedData[i] = s.blocked_ips || [];
             var dot = s.online ? '<span class="status-dot on"></span>' : '<span class="status-dot off"></span>';
             var st = s.online ? '<span class="status-text on">在线</span>' : '<span class="status-text off">离线</span>';
             var hb = s.last_heartbeat
@@ -137,11 +172,10 @@ function renderStatus(data) {
                     : '<span class="blk-zero">0</span>';
                 rows += '<td>' + blk + '</td>';
             }
-            rows += '<td class="geo-cell" data-ip="' + esc(s.hostname || "") + '">-</td>' +
+            rows += '<td class="geo-cell">' + esc(s.location || "-") + '</td>' +
                     '<td>' + hb + '</td></tr>';
         });
         tb.innerHTML = rows;
-        loadGeo();
     }
     document.getElementById("wlCard").style.display = data.show_whitelist ? "block" : "none";
     document.getElementById("blCard").style.display = data.show_blacklist ? "block" : "none";

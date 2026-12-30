@@ -9,6 +9,8 @@
  *   dbip-city-lite.mmdb, dbip-country-lite.mmdb
  */
 
+require_once __DIR__ . '/_lock.php';
+
 if (!class_exists('CkmsGeoIpReader')) {
 
 class CkmsGeoIpReader
@@ -391,7 +393,11 @@ class CkmsGeoIpReader
 
 function ckms_geoip_db_path()
 {
-    $dir = __DIR__ . '/../data';
+    static $resolved = false;
+    static $found = null;
+    if ($resolved) return $found;
+    $resolved = true;
+
     $names = array(
         'geoip.mmdb',
         'Merged-IP.mmdb',
@@ -400,31 +406,53 @@ function ckms_geoip_db_path()
         'dbip-city-lite.mmdb',
         'dbip-country-lite.mmdb',
     );
-    foreach ($names as $n) {
-        $p = $dir . '/' . $n;
-        if (is_file($p) && is_readable($p)) return $p;
+    $candidates = array();
+
+    $env = getenv('CKMS_GEOIP_DB');
+    if ($env !== false && $env !== '') $candidates[] = $env;
+
+    $pathFile = __DIR__ . '/../data/geoip_path.txt';
+    if (is_file($pathFile)) {
+        $line = trim((string)@file_get_contents($pathFile));
+        if ($line !== '') $candidates[] = $line;
+    }
+
+    /* Search web/data first, then common co-located server install dirs */
+    $dirs = array(
+        __DIR__ . '/../data',
+        dirname(__DIR__),
+        dirname(dirname(__DIR__)),
+        '/opt/ckmsd',
+        'C:\\ckmsd',
+    );
+    foreach ($dirs as $dir) {
+        foreach ($names as $n) $candidates[] = rtrim($dir, "/\\") . DIRECTORY_SEPARATOR . $n;
+    }
+    foreach ($names as $n) $candidates[] = $n;
+
+    foreach ($candidates as $p) {
+        if ($p !== '' && is_file($p) && is_readable($p)) {
+            $found = $p;
+            return $found;
+        }
     }
     return null;
 }
 
-/* Returns array('country_code'=>..., 'location'=>...) or null */
-function ckms_geoip_lookup($ip)
+function ckms_geoip_cache_file()
 {
-    static $reader = null;
-    static $tried = false;
-    if (!$tried) {
-        $tried = true;
-        $path = ckms_geoip_db_path();
-        if ($path !== null) {
-            try { $reader = new CkmsGeoIpReader($path); }
-            catch (Exception $e) { $reader = null; }
-        }
-    }
-    if ($reader === null) return null;
+    return __DIR__ . '/../data/geo_cache.json';
+}
 
-    $r = $reader->lookup($ip);
+function ckms_geoip_cache_sig($dbPath)
+{
+    $st = @stat($dbPath);
+    return $dbPath . '|' . ($st ? (string)$st['mtime'] . '|' . (string)$st['size'] : '');
+}
+
+function ckms_geoip_format_result($r)
+{
     if (!$r) return null;
-
     $parts = array();
     foreach (array('country', 'province', 'city') as $k) {
         if (isset($r[$k]) && $r[$k] !== '' && $r[$k] !== '0') {
@@ -433,9 +461,92 @@ function ckms_geoip_lookup($ip)
     }
     if (empty($parts)) return null;
     return array(
-        'country_code' => isset($r['country_code']) ? $r['country_code'] : '',
         'location' => implode(' ', $parts),
+        'country_code' => isset($r['country_code']) ? $r['country_code'] : '',
     );
+}
+
+/* Batch lookup with a persistent JSON result cache (web/data/geo_cache.json).
+ * Returns map: ip => array('location'=>..., 'country_code'=>...). */
+function ckms_geoip_lookup_batch($ips)
+{
+    $out = array();
+    $wanted = array();
+    foreach ($ips as $ip) {
+        $ip = trim((string)$ip);
+        if ($ip === '' || !filter_var($ip, FILTER_VALIDATE_IP, FILTER_FLAG_IPV4)) continue;
+        $wanted[$ip] = true;
+    }
+    if (empty($wanted)) return $out;
+
+    $dbPath = ckms_geoip_db_path();
+    $cacheFile = ckms_geoip_cache_file();
+    $sig = $dbPath ? ckms_geoip_cache_sig($dbPath) : '';
+    $entries = array();
+
+    if ($dbPath && is_file($cacheFile)) {
+        $raw = @file_get_contents($cacheFile);
+        $c = ($raw !== false) ? json_decode($raw, true) : null;
+        if (is_array($c) && isset($c['_sig']) && $c['_sig'] === $sig && isset($c['entries']) && is_array($c['entries'])) {
+            $entries = $c['entries'];
+        }
+    }
+
+    $missing = array();
+    foreach ($wanted as $ip => $unused) {
+        if (isset($entries[$ip]) && is_array($entries[$ip]) && isset($entries[$ip]['l']) && $entries[$ip]['l'] !== '') {
+            $out[$ip] = array(
+                'location' => $entries[$ip]['l'],
+                'country_code' => isset($entries[$ip]['c']) ? $entries[$ip]['c'] : '',
+            );
+        } else {
+            $missing[] = $ip;
+        }
+    }
+
+    if (!empty($missing) && $dbPath) {
+        $reader = null;
+        try { $reader = new CkmsGeoIpReader($dbPath); }
+        catch (Exception $e) { $reader = null; }
+        if ($reader !== null) {
+            $now = time();
+            $newEntries = array();
+            foreach ($missing as $ip) {
+                $res = ckms_geoip_format_result($reader->lookup($ip));
+                if ($res !== null) {
+                    $out[$ip] = $res;
+                    $newEntries[$ip] = array('l' => $res['location'], 'c' => $res['country_code'], 't' => $now);
+                }
+            }
+            if (!empty($newEntries)) {
+                atomic_json_update($cacheFile, array(), function (&$d) use ($sig, $newEntries) {
+                    if (!is_array($d)) $d = array();
+                    if (!isset($d['_sig']) || $d['_sig'] !== $sig || !isset($d['entries']) || !is_array($d['entries'])) {
+                        $d = array('_sig' => $sig, 'entries' => array());
+                    }
+                    foreach ($newEntries as $ip => $e) $d['entries'][$ip] = $e;
+                    if (count($d['entries']) > 5000) {
+                        uasort($d['entries'], function ($a, $b) {
+                            $ta = isset($a['t']) ? $a['t'] : 0;
+                            $tb = isset($b['t']) ? $b['t'] : 0;
+                            return ($ta < $tb) ? -1 : (($ta > $tb) ? 1 : 0);
+                        });
+                        $d['entries'] = array_slice($d['entries'], count($d['entries']) - 5000, 5000, true);
+                    }
+                    return true;
+                });
+            }
+        }
+    }
+    return $out;
+}
+
+/* Returns array('country_code'=>..., 'location'=>...) or null */
+function ckms_geoip_lookup($ip)
+{
+    $ip = trim((string)$ip);
+    $res = ckms_geoip_lookup_batch(array($ip));
+    return isset($res[$ip]) ? $res[$ip] : null;
 }
 
 } // class_exists guard

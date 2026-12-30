@@ -45,6 +45,7 @@ if (file_exists(DATA_DIR . '/servers.json')) {
     }
 }
 
+$light = !empty($_GET['light']); /* omit blocked_ips arrays (fetched on demand) */
 $now = time();
 $result = array('now' => date('Y-m-d H:i:s'), 'servers' => array(), 'total' => 0, 'online' => 0, 'offline' => 0);
 
@@ -54,6 +55,10 @@ foreach ((isset($servers['servers']) ? $servers['servers'] : array()) as $srv) {
     $can_see_blocked = ($is_admin || $show_blocked);
     $can_see_hostname = ($is_admin || $show_hostname);
     $blocked = (isset($srv['blocked_ips']) && is_array($srv['blocked_ips'])) ? $srv['blocked_ips'] : array();
+    $ip = '';
+    if (isset($srv['hostname']) && preg_match('/^(\d{1,3}(?:\.\d{1,3}){3})/', (string)$srv['hostname'], $m)) {
+        if (filter_var($m[1], FILTER_VALIDATE_IP, FILTER_FLAG_IPV4)) $ip = $m[1];
+    }
     $result['servers'][] = array(
         'name' => isset($srv['name']) ? $srv['name'] : 'Unnamed',
         'version' => isset($srv['version']) ? $srv['version'] : '',
@@ -62,9 +67,27 @@ foreach ((isset($servers['servers']) ? $servers['servers'] : array()) as $srv) {
         'ago' => $ago,
         'hostname' => $can_see_hostname && isset($srv['hostname']) ? $srv['hostname'] : '',
         'blocked_count' => $can_see_blocked ? count($blocked) : 0,
-        'blocked_ips' => $can_see_blocked ? $blocked : array(),
+        'blocked_ips' => ($can_see_blocked && !$light) ? $blocked : array(),
+        '_geo_ip' => $ip,
+        'location' => '',
     );
 }
+
+/* Resolve node regions server-side (works for anonymous viewers too and
+ * avoids one geo.php request per server in the browser). */
+require_once __DIR__ . '/_geoip.php';
+$geo_ips = array();
+foreach ($result['servers'] as $s) {
+    if ($s['_geo_ip'] !== '') $geo_ips[] = $s['_geo_ip'];
+}
+$geo_res = $geo_ips ? ckms_geoip_lookup_batch($geo_ips) : array();
+foreach ($result['servers'] as &$s) {
+    $ip = $s['_geo_ip'];
+    unset($s['_geo_ip']);
+    if ($ip !== '' && isset($geo_res[$ip])) $s['location'] = $geo_res[$ip]['location'];
+}
+unset($s);
+
 $result['total'] = count($result['servers']);
 foreach ($result['servers'] as $s) { if ($s['online']) $result['online']++; else $result['offline']++; }
 

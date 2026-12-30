@@ -18,6 +18,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 
 WORKDIR /ckms
 COPY src ./src
+COPY web ./web
 COPY config.ini README.md ./
 COPY build-release.sh ./
 RUN bash build-release.sh

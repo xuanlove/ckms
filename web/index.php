@@ -123,6 +123,17 @@ foreach ($data['servers'] as &$srv) {
 }
 unset($srv);
 
+/* Resolve server regions server-side via local GeoIP database */
+require_once __DIR__ . '/api/_geoip.php';
+$srv_geo = array();
+$geo_ips = array();
+foreach ($data['servers'] as $s) {
+    if (!empty($s['hostname']) && preg_match('/^(\d{1,3}(?:\.\d{1,3}){3})/', (string)$s['hostname'], $m)) {
+        if (filter_var($m[1], FILTER_VALIDATE_IP, FILTER_FLAG_IPV4)) $geo_ips[] = $m[1];
+    }
+}
+if ($geo_ips) $srv_geo = ckms_geoip_lookup_batch($geo_ips);
+
 if (!$logged_in):
 ?><!DOCTYPE html><html lang="zh"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1.0"><title>CKMS - 登录</title>
 <style>*{margin:0;padding:0;box-sizing:border-box}body{font-family:Segoe UI,sans-serif;background:#1a1a2e;display:flex;justify-content:center;align-items:center;min-height:100vh}.login-box{background:#16213e;padding:40px;border-radius:12px;width:360px;box-shadow:0 8px 32px rgba(0,0,0,.4)}.login-box h1{text-align:center;color:#e94560;margin-bottom:24px}.login-box input{width:100%;padding:12px;margin-bottom:12px;border:1px solid #0f3460;background:#1a1a2e;color:#eee;border-radius:6px;font-size:14px}.login-box button{width:100%;padding:12px;background:#e94560;color:#fff;border:none;border-radius:6px;cursor:pointer;font-size:16px}.error{color:#e94560;text-align:center;margin-bottom:12px}</style></head><body>
@@ -176,7 +187,11 @@ input[type=text],input[type=password],input[type=number],select{width:100%;paddi
 <?php foreach ($data['servers'] as $i => $srv): ?>
 <tr data-key="<?=htmlspecialchars($srv['api_key'])?>"><td><?=$i+1?></td><td><?=htmlspecialchars($srv['name'])?></td>
 <td class="api-cell"><span class="api-key"><?=htmlspecialchars($srv['api_key'])?></span> <button class="btn-copy" data-key="<?=htmlspecialchars($srv['api_key']??'')?>" onclick="copyKey(this)">复制</button></td>
-<td><?=htmlspecialchars($srv['hostname']??'-')?></td><td class="geo-cell" data-ip="<?=htmlspecialchars($srv['hostname']??'')?>">-</td>
+<td><?=htmlspecialchars($srv['hostname']??'-')?></td><td class="geo-cell"><?php
+$__loc = '';
+if (!empty($srv['hostname']) && preg_match('/^(\d{1,3}(?:\.\d{1,3}){3})/', (string)$srv['hostname'], $__m) && isset($srv_geo[$__m[1]])) $__loc = $srv_geo[$__m[1]]['location'];
+echo htmlspecialchars($__loc !== '' ? $__loc : '-');
+?></td>
 <td><?=htmlspecialchars($srv['version']??'-')?></td>
 <td><?=($srv['last_heartbeat']??0)?date('Y-m-d H:i:s',$srv['last_heartbeat']):'-'?></td>
 <td><span class="<?=$srv['online']?'on':'off'?>"><?=$srv['online']?'在线':'离线'?></span></td>
@@ -226,16 +241,16 @@ input[type=text],input[type=password],input[type=number],select{width:100%;paddi
 <div class="modal-overlay" id="blkModal" onclick="if(event.target===this)closeModal()"><div class="modal-box"><span class="close" onclick="closeModal()">&times;</span><h3 id="blkTitle">封禁IP列表</h3><div id="blkList"></div></div></div>
 <script>
 var geoCache={},blockedData={};
-<?php foreach ($data['servers'] as $i => $srv): ?>blockedData[<?=$i?>]=<?=json_encode($srv['blocked_ips']??[])?>;<?php endforeach; ?>
 function copyKey(btn){var key=btn.getAttribute('data-key')||'';if(navigator.clipboard&&navigator.clipboard.writeText){navigator.clipboard.writeText(key).then(function(){btn.textContent='已复制';btn.classList.add('copied');setTimeout(function(){btn.textContent='复制';btn.classList.remove('copied')},2000)}).catch(function(){prompt('手动复制:',key)})}else{var ta=document.createElement('textarea');ta.value=key;ta.style.position='fixed';ta.style.opacity='0';document.body.appendChild(ta);ta.focus();ta.select();try{document.execCommand('copy');btn.textContent='已复制';btn.classList.add('copied')}catch(e){}document.body.removeChild(ta);setTimeout(function(){btn.textContent='复制';btn.classList.remove('copied')},2000)}}
 function esc(t){return String(t).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&#39;')}
 function fmtTime(d){return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0')+' '+String(d.getHours()).padStart(2,'0')+':'+String(d.getMinutes()).padStart(2,'0')+':'+String(d.getSeconds()).padStart(2,'0')}
 function getAgo(s){if(s<0)return'';if(s<60)return s+'s 前';if(s<3600)return Math.floor(s/60)+'m 前';if(s<86400)return Math.floor(s/3600)+'h 前';return Math.floor(s/86400)+'d 前'}
-function showBlocked(idx){var blk=blockedData[idx]||[];document.getElementById('blkTitle').textContent='封禁IP列表 ('+blk.length+')';var h='';if(!blk.length)h='<div style="color:#888;padding:12px">暂无封禁</div>';else blk.forEach(function(ip){h+='<div class="modal-ip" onclick="lookupGeo(this,\''+esc(ip)+'\')">'+esc(ip)+'<span class="modal-geo"></span></div>'});document.getElementById('blkList').innerHTML=h;document.getElementById('blkModal').classList.add('show')}
+function fillGeoBatch(root){if(!root)return;var spans=root.querySelectorAll('.geo[data-ip]');var missing={},list=[];spans.forEach(function(sp){var ip=sp.getAttribute('data-ip');if(!ip)return;if(geoCache[ip]){sp.textContent=' - '+geoCache[ip];return}if(!missing[ip]){missing[ip]=true;list.push(ip)}sp.textContent=' - ...'});if(!list.length)return;function apply(){root.querySelectorAll('.geo[data-ip]').forEach(function(sp){var ip=sp.getAttribute('data-ip');if(missing[ip]&&geoCache[ip])sp.textContent=' - '+geoCache[ip]})}for(var i=0;i<list.length;i+=120){(function(chunk){fetch('api/geo.php?ip='+encodeURIComponent(chunk.join(','))).then(function(r){return r.json()}).then(function(g){var res=(g&&g.results)?g.results:{};chunk.forEach(function(ip){geoCache[ip]=(res[ip]&&res[ip].location)?res[ip].location:'未知'});apply()}).catch(function(){chunk.forEach(function(ip){if(!geoCache[ip])geoCache[ip]='未知'});apply()})})(list.slice(i,i+120))}}
+function showBlocked(idx){if(typeof blockedData[idx]!=='undefined'){renderBlocked(idx);return}document.getElementById('blkTitle').textContent='封禁IP列表';document.getElementById('blkList').innerHTML='<div style="color:#888;padding:12px">加载中...</div>';document.getElementById('blkModal').classList.add('show');fetch('api/blocked.php?idx='+idx).then(function(r){return r.json()}).then(function(d){blockedData[idx]=d.blocked_ips||[];renderBlocked(idx)}).catch(function(){document.getElementById('blkList').innerHTML='<div style="color:#e94560;padding:12px">加载失败</div>'})}
+function renderBlocked(idx){var blk=blockedData[idx]||[];document.getElementById('blkTitle').textContent='封禁IP列表 ('+blk.length+')';var h='';if(!blk.length)h='<div style="color:#888;padding:12px">暂无封禁</div>';else blk.forEach(function(ip){var pure=String(ip).replace(/:.*/,'').split('<')[0].trim();var m=pure.match(/^(\d{1,3}(?:\.\d{1,3}){3})/);var q=m?m[1]:'';var t=q?(geoCache[q]?' - '+esc(geoCache[q]):' - ...'):'';h+='<div class="modal-ip" data-ip="'+esc(ip)+'" onclick="lookupGeo(this)">'+esc(ip)+'<span class="modal-geo geo" data-ip="'+esc(q)+'">'+t+'</span></div>'});document.getElementById('blkList').innerHTML=h;document.getElementById('blkModal').classList.add('show');fillGeoBatch(document.getElementById('blkList'))}
 function closeModal(){document.getElementById('blkModal').classList.remove('show')}
-function lookupGeo(el,ip){var span;if(ip){span=el.querySelector('.modal-geo')}else{span=el.parentElement?el.parentElement.querySelector('.modal-geo'):null;ip=el.textContent.trim()}if(!span)return;var pure=ip.replace(/:.*/,'').split('<')[0].trim();if(geoCache[pure]){span.textContent=' - '+geoCache[pure];return}span.textContent=' - 查询中...';fetch('api/geo.php?ip='+encodeURIComponent(pure)).then(function(r){return r.json()}).then(function(g){var t=g.location||'未知';span.textContent=' - '+t;geoCache[pure]=t}).catch(function(){span.textContent=''})}
-function loadGeo(){var cells=document.querySelectorAll('#srvTbody .geo-cell');cells.forEach(function(cell){var ip=cell.getAttribute('data-ip')||'',m=ip.match(/^([\d.]+)/);if(m)ip=m[1];if(!ip){cell.textContent='-';return}if(geoCache[ip]){cell.textContent=geoCache[ip];return}cell.textContent='...';fetch('api/geo.php?ip='+encodeURIComponent(ip)).then(function(r){return r.json()}).then(function(g){var t=g.location||'未知';cell.textContent=t;geoCache[ip]=t}).catch(function(){cell.textContent='-'})})}
-function refreshStatus(){fetch('api/status.php').then(function(r){if(!r.ok)throw new Error('HTTP '+r.status);return r.json()}).then(doRender).catch(function(){})}
+function lookupGeo(el,ip){var span=el.querySelector('.modal-geo');if(!span)return;var pure=String(ip||el.getAttribute('data-ip')||el.textContent).replace(/:.*/,'').split('<')[0].trim();if(geoCache[pure]){span.textContent=' - '+geoCache[pure];return}span.textContent=' - 查询中...';fetch('api/geo.php?ip='+encodeURIComponent(pure)).then(function(r){return r.json()}).then(function(g){var t=g.location||'未知';span.textContent=' - '+t;geoCache[pure]=t}).catch(function(){span.textContent=''})}
+function refreshStatus(){fetch('api/status.php?light=1').then(function(r){if(!r.ok)throw new Error('HTTP '+r.status);return r.json()}).then(doRender).catch(function(){})}
 function doRender(data){
     document.getElementById('statTotal').textContent = data.total || 0;
     document.getElementById('statOnline').textContent = data.online || 0;
@@ -251,7 +266,6 @@ function doRender(data){
     var rows = '';
     for (var i = 0; i < servers.length; i++) {
         var s = servers[i];
-        blockedData[i] = s.blocked_ips || [];
         var apiCell = oldRows[i] ? oldRows[i].querySelector('.api-cell') : null;
         var apiHTML = apiCell ? apiCell.innerHTML : '';
         var blk = (s.blocked_count || 0) > 0 ? '<span class="blk-link" onclick="showBlocked('+i+')">'+s.blocked_count+'</span>' : '0';
@@ -261,7 +275,7 @@ function doRender(data){
              + '<td>'+esc(s.name||'Unnamed')+'</td>'
              + '<td class="api-cell">'+apiHTML+'</td>'
              + '<td>'+esc(s.hostname||'-')+'</td>'
-             + '<td class="geo-cell" data-ip="'+esc(s.hostname||'')+'">-</td>'
+             + '<td class="geo-cell">'+esc(s.location||'-')+'</td>'
              + '<td>'+esc(s.version||'-')+'</td>'
              + '<td>'+hb+'</td>'
              + '<td>'+dot+'</td>'
@@ -270,7 +284,6 @@ function doRender(data){
              + '</tr>';
     }
     tb.innerHTML = rows;
-    loadGeo();
 }
 setInterval(refreshStatus,5000);refreshStatus();setInterval(function(){var d=new Date(),s=fmtTime(d);var e=document.getElementById('liveTime');if(e)e.textContent=s;e=document.getElementById('sysTime');if(e)e.textContent=s},200);
 </script></body></html>

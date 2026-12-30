@@ -146,6 +146,7 @@ package() {
   cp "$OUT/ckms-$name$ext"  "$dir/ckms$ext"
   [ -f "$ROOT/config.ini" ] && cp "$ROOT/config.ini" "$dir/config.ini"
   [ -f "$ROOT/README.md" ] && cp "$ROOT/README.md" "$dir/README.md"
+  [ -d "$ROOT/web" ] && cp -a "$ROOT/web" "$dir/web"
   cp "$OUT/Merged-IP.mmdb" "$dir/Merged-IP.mmdb"
   ( cd "$tmp" && zip -qr "$OUT/ckms-$name.zip" "ckms-$name" )
   rm -rf "$tmp"
