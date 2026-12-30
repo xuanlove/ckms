@@ -123,16 +123,11 @@ foreach ($data['servers'] as &$srv) {
 }
 unset($srv);
 
-/* Resolve server regions server-side via local GeoIP database */
+/* Resolve/cached server regions (geo_ip/geo_location cached in servers.json) */
 require_once __DIR__ . '/api/_geoip.php';
-$srv_geo = array();
-$geo_ips = array();
-foreach ($data['servers'] as $s) {
-    if (!empty($s['hostname']) && preg_match('/^(\d{1,3}(?:\.\d{1,3}){3})/', (string)$s['hostname'], $m)) {
-        if (filter_var($m[1], FILTER_VALIDATE_IP, FILTER_FLAG_IPV4)) $geo_ips[] = $m[1];
-    }
+if (isset($data['servers']) && is_array($data['servers'])) {
+    ckms_geoip_update_servers($data['servers'], DATA_DIR . '/servers.json');
 }
-if ($geo_ips) $srv_geo = ckms_geoip_lookup_batch($geo_ips);
 
 if (!$logged_in):
 ?><!DOCTYPE html><html lang="zh"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1.0"><title>CKMS - 登录</title>
@@ -187,11 +182,7 @@ input[type=text],input[type=password],input[type=number],select{width:100%;paddi
 <?php foreach ($data['servers'] as $i => $srv): ?>
 <tr data-key="<?=htmlspecialchars($srv['api_key'])?>"><td><?=$i+1?></td><td><?=htmlspecialchars($srv['name'])?></td>
 <td class="api-cell"><span class="api-key"><?=htmlspecialchars($srv['api_key'])?></span> <button class="btn-copy" data-key="<?=htmlspecialchars($srv['api_key']??'')?>" onclick="copyKey(this)">复制</button></td>
-<td><?=htmlspecialchars($srv['hostname']??'-')?></td><td class="geo-cell"><?php
-$__loc = '';
-if (!empty($srv['hostname']) && preg_match('/^(\d{1,3}(?:\.\d{1,3}){3})/', (string)$srv['hostname'], $__m) && isset($srv_geo[$__m[1]])) $__loc = $srv_geo[$__m[1]]['location'];
-echo htmlspecialchars($__loc !== '' ? $__loc : '-');
-?></td>
+<td><?=htmlspecialchars($srv['hostname']??'-')?></td><td class="geo-cell"><?=htmlspecialchars((($srv['geo_location'] ?? '') !== '') ? $srv['geo_location'] : '-')?></td>
 <td><?=htmlspecialchars($srv['version']??'-')?></td>
 <td><?=($srv['last_heartbeat']??0)?date('Y-m-d H:i:s',$srv['last_heartbeat']):'-'?></td>
 <td><span class="<?=$srv['online']?'on':'off'?>"><?=$srv['online']?'在线':'离线'?></span></td>
@@ -245,9 +236,8 @@ function copyKey(btn){var key=btn.getAttribute('data-key')||'';if(navigator.clip
 function esc(t){return String(t).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&#39;')}
 function fmtTime(d){return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0')+' '+String(d.getHours()).padStart(2,'0')+':'+String(d.getMinutes()).padStart(2,'0')+':'+String(d.getSeconds()).padStart(2,'0')}
 function getAgo(s){if(s<0)return'';if(s<60)return s+'s 前';if(s<3600)return Math.floor(s/60)+'m 前';if(s<86400)return Math.floor(s/3600)+'h 前';return Math.floor(s/86400)+'d 前'}
-function fillGeoBatch(root){if(!root)return;var spans=root.querySelectorAll('.geo[data-ip]');var missing={},list=[];spans.forEach(function(sp){var ip=sp.getAttribute('data-ip');if(!ip)return;if(geoCache[ip]){sp.textContent=' - '+geoCache[ip];return}if(!missing[ip]){missing[ip]=true;list.push(ip)}sp.textContent=' - ...'});if(!list.length)return;function apply(){root.querySelectorAll('.geo[data-ip]').forEach(function(sp){var ip=sp.getAttribute('data-ip');if(missing[ip]&&geoCache[ip])sp.textContent=' - '+geoCache[ip]})}for(var i=0;i<list.length;i+=120){(function(chunk){fetch('api/geo.php?ip='+encodeURIComponent(chunk.join(','))).then(function(r){return r.json()}).then(function(g){var res=(g&&g.results)?g.results:{};chunk.forEach(function(ip){geoCache[ip]=(res[ip]&&res[ip].location)?res[ip].location:'未知'});apply()}).catch(function(){chunk.forEach(function(ip){if(!geoCache[ip])geoCache[ip]='未知'});apply()})})(list.slice(i,i+120))}}
 function showBlocked(idx){if(typeof blockedData[idx]!=='undefined'){renderBlocked(idx);return}document.getElementById('blkTitle').textContent='封禁IP列表';document.getElementById('blkList').innerHTML='<div style="color:#888;padding:12px">加载中...</div>';document.getElementById('blkModal').classList.add('show');fetch('api/blocked.php?idx='+idx).then(function(r){return r.json()}).then(function(d){blockedData[idx]=d.blocked_ips||[];renderBlocked(idx)}).catch(function(){document.getElementById('blkList').innerHTML='<div style="color:#e94560;padding:12px">加载失败</div>'})}
-function renderBlocked(idx){var blk=blockedData[idx]||[];document.getElementById('blkTitle').textContent='封禁IP列表 ('+blk.length+')';var h='';if(!blk.length)h='<div style="color:#888;padding:12px">暂无封禁</div>';else blk.forEach(function(ip){var pure=String(ip).replace(/:.*/,'').split('<')[0].trim();var m=pure.match(/^(\d{1,3}(?:\.\d{1,3}){3})/);var q=m?m[1]:'';var t=q?(geoCache[q]?' - '+esc(geoCache[q]):' - ...'):'';h+='<div class="modal-ip" data-ip="'+esc(ip)+'" onclick="lookupGeo(this)">'+esc(ip)+'<span class="modal-geo geo" data-ip="'+esc(q)+'">'+t+'</span></div>'});document.getElementById('blkList').innerHTML=h;document.getElementById('blkModal').classList.add('show');fillGeoBatch(document.getElementById('blkList'))}
+function renderBlocked(idx){var blk=blockedData[idx]||[];document.getElementById('blkTitle').textContent='封禁IP列表 ('+blk.length+')';var h='';if(!blk.length)h='<div style="color:#888;padding:12px">暂无封禁</div>';else blk.forEach(function(ip){var pure=String(ip).replace(/:.*/,'').split('<')[0].trim();var m=pure.match(/^(\d{1,3}(?:\.\d{1,3}){3})/);var q=m?m[1]:'';h+='<div class="modal-ip" data-ip="'+esc(ip)+'" onclick="lookupGeo(this)">'+esc(ip)+'<span class="modal-geo geo" data-ip="'+esc(q)+'"></span></div>'});document.getElementById('blkList').innerHTML=h;document.getElementById('blkModal').classList.add('show')}
 function closeModal(){document.getElementById('blkModal').classList.remove('show')}
 function lookupGeo(el,ip){var span=el.querySelector('.modal-geo');if(!span)return;var pure=String(ip||el.getAttribute('data-ip')||el.textContent).replace(/:.*/,'').split('<')[0].trim();if(geoCache[pure]){span.textContent=' - '+geoCache[pure];return}span.textContent=' - 查询中...';fetch('api/geo.php?ip='+encodeURIComponent(pure)).then(function(r){return r.json()}).then(function(g){var t=g.location||'未知';span.textContent=' - '+t;geoCache[pure]=t}).catch(function(){span.textContent=''})}
 function refreshStatus(){fetch('api/status.php?light=1').then(function(r){if(!r.ok)throw new Error('HTTP '+r.status);return r.json()}).then(doRender).catch(function(){})}

@@ -50,40 +50,6 @@ function getAgo(s) {
 }
 function esc(t) { return String(t).replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;").replace(/'/g,"&#39;"); }
 
-function fillGeoBatch(root) {
-    if (!root) return;
-    var spans = root.querySelectorAll(".geo[data-ip]");
-    var missing = {}, list = [];
-    spans.forEach(function(sp) {
-        var ip = sp.getAttribute("data-ip");
-        if (!ip) return;
-        if (geoCache[ip]) { sp.textContent = geoCache[ip]; return; }
-        if (!missing[ip]) { missing[ip] = true; list.push(ip); }
-        sp.textContent = "...";
-    });
-    if (!list.length) return;
-    function apply() {
-        root.querySelectorAll(".geo[data-ip]").forEach(function(sp) {
-            var ip = sp.getAttribute("data-ip");
-            if (missing[ip] && geoCache[ip]) sp.textContent = geoCache[ip];
-        });
-    }
-    for (var i = 0; i < list.length; i += 120) {
-        (function(chunk) {
-            fetch("api/geo.php?ip=" + encodeURIComponent(chunk.join(","))).then(function(r){return r.json()}).then(function(g) {
-                var res = (g && g.results) ? g.results : {};
-                chunk.forEach(function(ip) {
-                    geoCache[ip] = (res[ip] && res[ip].location) ? res[ip].location : "未知";
-                });
-                apply();
-            }).catch(function() {
-                chunk.forEach(function(ip) { if (!geoCache[ip]) geoCache[ip] = "未知"; });
-                apply();
-            });
-        })(list.slice(i, i + 120));
-    }
-}
-
 function showBlocked(idx) {
     if (typeof blockedData[idx] !== "undefined") { renderBlocked(idx); return; }
     document.getElementById("blkTitle").textContent = "封禁IP列表";
@@ -107,15 +73,13 @@ function renderBlocked(idx) {
             var pure = String(ip).replace(/:.*/, "").split("<")[0].trim();
             var m = pure.match(/^(\d{1,3}(?:\.\d{1,3}){3})/);
             var q = m ? m[1] : "";
-            var t = q ? (geoCache[q] ? esc(geoCache[q]) : "...") : "-";
             html += '<div class="modal-row">' +
                     '<span class="ip" onclick="lookupGeoIP(this)">' + esc(ip) + '</span>' +
-                    '<span class="geo" data-ip="' + esc(q) + '">' + t + '</span></div>';
+                    '<span class="geo" data-ip="' + esc(q) + '"></span></div>';
         });
     }
     document.getElementById("blkList").innerHTML = html;
     document.getElementById("blkModal").classList.add("show");
-    fillGeoBatch(document.getElementById("blkList"));
 }
 function closeModal() { document.getElementById("blkModal").classList.remove("show"); }
 

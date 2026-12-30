@@ -549,4 +549,81 @@ function ckms_geoip_lookup($ip)
     return isset($res[$ip]) ? $res[$ip] : null;
 }
 
+/* Extract IPv4 from a node listen address ("1.2.3.4:1688") */
+function ckms_geoip_server_ip($hostname)
+{
+    if (!is_string($hostname) || $hostname === '') return '';
+    if (preg_match('/^(\d{1,3}(?:\.\d{1,3}){3})/', $hostname, $m)
+        && filter_var($m[1], FILTER_VALIDATE_IP, FILTER_FLAG_IPV4)) {
+        return $m[1];
+    }
+    return '';
+}
+
+/* Cache node regions in the server records themselves:
+ *   geo_ip       = node IP for which geo_location was resolved
+ *   geo_location = cached location string
+ * When the node IP is unchanged, the cached location is used without any
+ * GeoIP lookup; when it changes, the lookup is redone and persisted.
+ * $servers is an array of server records (modified in place).
+ * If $persistFile is given, changes are merged atomically (keyed by api_key). */
+function ckms_geoip_update_servers(&$servers, $persistFile = null)
+{
+    if (!is_array($servers)) return;
+    $need = array();
+    $ips = array();
+
+    foreach ($servers as $i => $s) {
+        $ip = ckms_geoip_server_ip(isset($s['hostname']) ? $s['hostname'] : '');
+        if ($ip === '') {
+            $servers[$i]['geo_location'] = '';
+            continue;
+        }
+        $cachedIp = isset($s['geo_ip']) ? (string)$s['geo_ip'] : null;
+        $hasLoc = array_key_exists('geo_location', $s);
+        $cachedLoc = $hasLoc ? (string)$s['geo_location'] : '';
+        /* IP unchanged AND location cached: use cache without any lookup */
+        if ($cachedIp === $ip && $hasLoc && $cachedLoc !== '') continue;
+        $need[$i] = $ip;
+        $ips[$ip] = true;
+    }
+    if (empty($need)) return;
+
+    $res = ckms_geoip_lookup_batch(array_keys($ips));
+    $updates = array();
+    foreach ($need as $i => $ip) {
+        $loc = isset($res[$ip]) ? $res[$ip]['location'] : '';
+        if ($loc !== '') {
+            $servers[$i]['geo_ip'] = $ip;
+            $servers[$i]['geo_location'] = $loc;
+            $key = isset($servers[$i]['api_key']) ? (string)$servers[$i]['api_key'] : '';
+            if ($key !== '') $updates[$key] = array('geo_ip' => $ip, 'geo_location' => $loc);
+        } else {
+            /* No result (private IP / DB unavailable): do not cache as resolved */
+            $servers[$i]['geo_location'] = '';
+        }
+    }
+
+    if ($persistFile !== null && !empty($updates) && file_exists($persistFile)) {
+        atomic_json_update($persistFile, array('servers' => array()), function (&$d) use ($updates) {
+            if (!isset($d['servers']) || !is_array($d['servers'])) return false;
+            $changed = false;
+            foreach ($d['servers'] as &$s) {
+                if (!isset($s['api_key'])) continue;
+                $k = (string)$s['api_key'];
+                if (!isset($updates[$k])) continue;
+                $u = $updates[$k];
+                if (!isset($s['geo_ip']) || $s['geo_ip'] !== $u['geo_ip']
+                    || !array_key_exists('geo_location', $s) || $s['geo_location'] !== $u['geo_location']) {
+                    $s['geo_ip'] = $u['geo_ip'];
+                    $s['geo_location'] = $u['geo_location'];
+                    $changed = true;
+                }
+            }
+            unset($s);
+            return $changed;
+        });
+    }
+}
+
 } // class_exists guard

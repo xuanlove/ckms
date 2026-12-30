@@ -24,7 +24,7 @@
    * Define your own version identifier here, e.g. '#define VERSION "my vlmcsd based on 1103"'
    */
 
-#define VERSION "v1.4.10"
+#define VERSION "v1.4.11"
 
 #endif // VERSION
 
